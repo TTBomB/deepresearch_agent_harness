@@ -5,7 +5,16 @@ foreach ($Name in @("backend", "frontend")) {
   $PidFile = Join-Path $RunDir "$Name.pid"
   if (Test-Path -LiteralPath $PidFile) {
     $ProcessId = [int](Get-Content -LiteralPath $PidFile)
-    Stop-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    $RecordedProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction SilentlyContinue
+    if ($null -ne $RecordedProcess) {
+      if ($RecordedProcess.CommandLine -like "*$ProjectRoot*") {
+        # Windows venv python.exe may spawn another Python process. Stop the
+        # recorded workspace process and its children so port 8000 is released.
+        & taskkill.exe /PID $ProcessId /T /F | Out-Null
+      } else {
+        Write-Warning "PID $ProcessId no longer belongs to this workspace; skipped."
+      }
+    }
     Remove-Item -LiteralPath $PidFile -Force
   }
 }
@@ -15,7 +24,7 @@ foreach ($Name in @("backend", "frontend")) {
 # not touch an unrelated Node process or a Docker-published port.
 $FrontendRoot = (Resolve-Path (Join-Path $ProjectRoot "frontend")).Path
 try {
-  $listeners = Get-NetTCPConnection -LocalPort 5173 -State Listen -ErrorAction Stop |
+  $listeners = Get-NetTCPConnection -LocalPort 5173 -State Listen -ErrorAction SilentlyContinue |
     Select-Object -ExpandProperty OwningProcess -Unique
   foreach ($ListenerPid in $listeners) {
     $processInfo = Get-CimInstance Win32_Process -Filter "ProcessId=$ListenerPid" -ErrorAction SilentlyContinue

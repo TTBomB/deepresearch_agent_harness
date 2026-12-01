@@ -1,7 +1,6 @@
 import numpy as np
 from abc import ABC, abstractmethod
 from typing import List, Union
-from sentence_transformers import SentenceTransformer
 import threading
 from pathlib import Path
 
@@ -106,6 +105,9 @@ class SentenceTransformerEmbedding(EmbeddingProvider):
         cache_path.mkdir(parents=True, exist_ok=True)
 
         # 加载模型，指定缓存目录
+        # Web/API 模式不使用本地嵌入模型，按需导入，避免强制安装 PyTorch。
+        from sentence_transformers import SentenceTransformer
+
         self.model = SentenceTransformer(model_name, cache_folder=str(cache_path))
         self._dimension = None
         self._initialized = True
