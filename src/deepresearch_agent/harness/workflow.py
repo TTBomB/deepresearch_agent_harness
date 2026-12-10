@@ -17,6 +17,7 @@ from deepresearch_agent.agents.multi_agent.reporter.base_reporter import ReportR
 from deepresearch_agent.agents.multi_agent.reporter.consistency_checker import ConsistencyCheckResult
 from deepresearch_agent.agents.multi_agent.reporter.evidence_cards import EvidenceCardPipeline
 from deepresearch_agent.agents.multi_agent.reporter.outline_builder import ReportOutline, SectionOutline
+from deepresearch_agent.retrieval.base import provider_counters
 from deepresearch_agent.config.settings import (
     EVIDENCE_CARD_MAX_TOKENS,
     REPORT_BATCH_BUDGET_RATIO,
@@ -552,6 +553,17 @@ class DeepResearchDriver:
         self._report: str | None = payload.get("report")
         self._plan = payload.get("plan")
         self._repair_pending = bool(payload.get("repair_pending"))
+        provider = getattr(agent, "retrieval_provider", None)
+        self._provider_stats_start = provider_counters(provider)
+
+    def provider_stats(self) -> dict[str, int]:
+        """Provider requests/cache hits observed by this Run (delta of counters)."""
+        provider = getattr(self.agent, "retrieval_provider", None)
+        current = provider_counters(provider)
+        return {
+            key: max(0, int(value) - int(self._provider_stats_start.get(key, 0)))
+            for key, value in current.items()
+        }
 
     async def plan(self, failures: list[str] | None = None) -> None:
         if failures and set(failures) & {"min_evidence", "claim_support", "source_match"}:

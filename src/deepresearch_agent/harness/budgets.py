@@ -40,6 +40,9 @@ class BudgetUsage(BaseModel):
     prefix_cache_requests: int = 0
     prefix_cache_hit_tokens: int = 0
     prefix_cache_miss_tokens: int = 0
+    # provider 级可观测性（真实检索请求数 / 命中磁盘缓存数，由 driver 上报）
+    provider_requests: int = 0
+    provider_cache_hits: int = 0
 
 
 class BudgetManager:
@@ -89,6 +92,11 @@ class BudgetManager:
         """Record an idempotent cumulative token total reported by a workflow."""
         self.usage.llm_tokens = max(self.usage.llm_tokens, max(0, count))
         self.assert_available()
+
+    def observe_provider_stats(self, *, requests: int, cache_hits: int) -> None:
+        """Record provider counters idempotently (replay reports the same totals)."""
+        self.usage.provider_requests = max(self.usage.provider_requests, max(0, int(requests)))
+        self.usage.provider_cache_hits = max(self.usage.provider_cache_hits, max(0, int(cache_hits)))
 
     def consume_tokens(self, count: int) -> None:
         self.usage.llm_tokens += max(0, count)

@@ -53,6 +53,11 @@ class TavilyProvider:
         self._timeout_seconds = timeout_seconds
         self._cache_ttl_seconds = cache_ttl_seconds
         self._policy = policy or SourcePolicy()
+        # 真实请求 / 缓存命中的累计计数；由 driver 在每个 Run 内取差值上报。
+        self.stats: dict[str, int] = {"requests": 0, "cache_hits": 0}
+
+    def snapshot_stats(self) -> dict[str, int]:
+        return dict(self.stats)
 
     async def search(
         self,
@@ -76,9 +81,11 @@ class TavilyProvider:
         })
         cached = self._read_cache(args)
         if cached is None:
+            self.stats["requests"] += 1
             raw = self._sanitize_external(await self._search_with_retry(args))
             self._write_cache(args, raw)
         else:
+            self.stats["cache_hits"] += 1
             raw = self._sanitize_external(cached)
         artifact = self._store_raw(call_context, raw)
         return self._map_results(raw, artifact=artifact, query=str(args["query"]))[: int(args["top_k"])]

@@ -102,6 +102,23 @@ def run_async_from_sync(awaitable_factory):
         return pool.submit(lambda: asyncio.run(awaitable_factory())).result()
 
 
+def provider_counters(provider: Any) -> dict[str, int]:
+    """Return the innermost provider counters, unwrapping lazy/timeout wrappers.
+
+    Providers are nested (``_LazyProvider`` -> ``TimeoutBoundProvider`` -> concrete
+    provider), and only the concrete one counts real requests and cache hits.
+    """
+    seen: set[int] = set()
+    current = provider
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        counters = getattr(current, "stats", None)
+        if isinstance(counters, dict):
+            return dict(counters)
+        current = getattr(current, "_instance", None) or getattr(current, "_provider", None)
+    return {}
+
+
 __all__ = [
     "RetrievalProvider",
     "TimeoutBoundProvider",

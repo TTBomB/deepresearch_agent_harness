@@ -639,6 +639,16 @@ class HarnessRuntime:
                 published_evidence_ids.add(item.evidence_id)
                 await self.events.publish(context.run_id, "evidence.added", stage="executing", payload={"task_id": task_id, "evidence_id": item.evidence_id, "source_mode": item.source_mode.value})
 
+        # provider 级计量：区分“逻辑工具调用”与“真实检索请求/缓存命中”，
+        # 用于崩溃恢复后核对是否重复打了外部 API。
+        stats = driver.provider_stats() if hasattr(driver, "provider_stats") else {}
+        if isinstance(stats, dict) and stats:
+            budget.observe_provider_stats(
+                requests=int(stats.get("requests", 0)),
+                cache_hits=int(stats.get("cache_hits", 0)),
+            )
+            context.budget_usage = budget.usage
+
     @staticmethod
     def _token_usage_total(usage: dict[str, Any] | None) -> int:
         """Normalize provider usage without double-counting a reported total."""
