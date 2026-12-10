@@ -101,3 +101,25 @@ class BudgetManager:
     def consume_replan(self) -> None:
         self.usage.replans += 1
         self.assert_available()
+
+
+def merge_usage(base: BudgetUsage, persisted: dict[str, Any] | None) -> BudgetUsage:
+    """Keep usage from regressing when a Run resumes from an older checkpoint.
+
+    Checkpoints are written only at stage boundaries, while the heartbeat flushes
+    ``usage`` roughly once per second. Resuming from the last checkpoint would
+    therefore reset the counters to that earlier snapshot and under-report tokens
+    that were already spent (and billed) before the crash. Taking the per-field
+    maximum keeps the accounting monotonic.
+    """
+    if not persisted:
+        return base
+    merged = base.model_copy(deep=True)
+    for field, value in persisted.items():
+        if field not in BudgetUsage.model_fields:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if value > getattr(merged, field):
+            setattr(merged, field, value)
+    return merged

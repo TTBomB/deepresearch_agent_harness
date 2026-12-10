@@ -90,6 +90,9 @@ APP_DATABASE_URL = os.getenv(
 ARTIFACT_ROOT = Path(os.getenv("ARTIFACT_ROOT", PROJECT_ROOT / "data" / "artifacts")).expanduser()
 SKILLS_ROOT = Path(os.getenv("SKILLS_ROOT", PROJECT_ROOT / "skills")).expanduser()
 AUTO_RESUME_RUNS = _get_env_bool("AUTO_RESUME_RUNS", True)
+# 恢复时把心跳刷新的 usage 合并回 checkpoint 快照，避免账本回退。
+# 关闭后恢复按 checkpoint 记账（旧行为），用于紧急回滚。
+USAGE_MERGE_ON_RESUME = _get_env_bool("USAGE_MERGE_ON_RESUME", True)
 CONTEXT_MAX_CHARS = _require_positive("CONTEXT_MAX_CHARS", _get_env_int("CONTEXT_MAX_CHARS", 16000) or 16000)
 CONTEXT_RECENT_TURNS = _require_positive("CONTEXT_RECENT_TURNS", _get_env_int("CONTEXT_RECENT_TURNS", 8) or 8)
 CONTEXT_MAX_TOKENS = _require_positive("CONTEXT_MAX_TOKENS", _get_env_int("CONTEXT_MAX_TOKENS", 12000) or 12000)

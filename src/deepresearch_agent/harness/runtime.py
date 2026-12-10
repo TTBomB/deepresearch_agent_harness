@@ -8,7 +8,7 @@ import json
 import uuid
 from typing import Any, Callable
 
-from deepresearch_agent.harness.budgets import BudgetExceeded, BudgetLimits, BudgetManager
+from deepresearch_agent.harness.budgets import BudgetExceeded, BudgetLimits, BudgetManager, merge_usage
 from deepresearch_agent.harness.checkpoints import CheckpointManager
 from deepresearch_agent.harness.contracts import ContractEvaluator, RunStatus, SourceMode, WorkflowMode
 from deepresearch_agent.harness.evidence import EvidenceLedger
@@ -18,7 +18,7 @@ from deepresearch_agent.harness.recovery import classify_exception, classify_ver
 from deepresearch_agent.harness.run_context import RunContext
 from deepresearch_agent.harness.state_machine import StateMachine
 from deepresearch_agent.context.artifact_edit import ArtifactEditContextBuilder
-from deepresearch_agent.config.settings import REPORT_RESERVED_TOKENS, VERIFICATION_RESERVED_TOKENS
+from deepresearch_agent.config.settings import REPORT_RESERVED_TOKENS, USAGE_MERGE_ON_RESUME, VERIFICATION_RESERVED_TOKENS
 from deepresearch_agent.models.prefix_cache import set_current_run
 from deepresearch_agent.harness.report_safety import sanitize_report
 from deepresearch_agent.persistence.artifact_store import ArtifactStore
@@ -28,6 +28,27 @@ from deepresearch_agent.persistence.repositories import (
 )
 
 WorkflowFactory = Callable[[RunContext, EventBus], Any]
+
+
+def _merge_persisted_usage(context: RunContext, run: Any, *, enabled: bool | None = None) -> RunContext:
+    """Carry heartbeat-flushed usage onto a checkpoint-restored context.
+
+    Checkpoints are written at stage boundaries while ``usage`` is flushed by the
+    heartbeat, so resuming from an older checkpoint used to reset the counters to
+    that earlier snapshot. ``USAGE_MERGE_ON_RESUME`` (default true) turns the
+    merge off for rollback.
+    """
+    if not (USAGE_MERGE_ON_RESUME if enabled is None else enabled):
+        return context
+    try:
+        payload = json.loads(run.usage_json or "{}") or {}
+    except (TypeError, ValueError):
+        # 账本损坏不应阻塞恢复：退回 checkpoint 快照。
+        return context
+    if not isinstance(payload, dict):
+        return context
+    context.budget_usage = merge_usage(context.budget_usage, payload.get("usage"))
+    return context
 
 
 class HarnessRuntime:
@@ -459,7 +480,9 @@ class HarnessRuntime:
                 restored.status = persisted_status
             restored.cancellation_requested = bool(run.cancellation_requested)
             restored.config_snapshot.update(json.loads(run.config_snapshot_json or "{}"))
-            return restored
+            # 崩溃恢复时 checkpoint 可能比实际消耗更旧（阶段级存档 vs 每秒心跳），
+            # 用 run 行里已刷新的 usage 做一次单调合并，避免账本回退。
+            return _merge_persisted_usage(restored, run)
         message = await self.messages.get(run.trigger_message_id)
         if message is None:
             raise ValueError(f"Run {run_id} 的触发消息不存在")
