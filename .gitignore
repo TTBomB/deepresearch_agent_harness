@@ -1,7 +1,8 @@
 .venv/
 .idea/
 .obsidian/
-docs/
+docs/*
+!docs/repro/
 __pycache__/
 *.pyc
 .env
