@@ -62,3 +62,30 @@ call 2: results=3 counters={'requests': 1, 'cache_hits': 1}
 
 - 用新字段重做一次崩溃实验，对比 `provider_requests` 在崩溃前后是否翻倍（需要先把 `tool_calls` 与 `provider_requests` 分开看）；
 - 若要减少重复付费，需要在 driver 层缓存“任务 → 结果”，而不是依赖 provider 的 query 级缓存。
+
+## 崩溃实验（2026-12-11，使用新指标）
+
+流程：发起 run → 40 秒后 `taskkill` → 等 100 秒（租约过期）→ 重启（自动恢复）→ 等待完成。
+
+| 观测点 | 崩溃前 | 恢复后 |
+|---|---:|---:|
+| 阶段 | `executing` | `completed` |
+| `tokens` | 21302 | 59544 |
+| `provider_requests` | **0**（未落库） | **2** |
+| `provider_cache_hits` | 0 | **0** |
+| `tool_calls` | 0 | 2 |
+| `evidence` 行数 | 0 | 10 |
+
+事件：`run.interrupted` → `run.resumed` → 2×`tool.completed` → 10×`evidence.added` → `run.completed`。
+
+**结论（首次被直接测量）**：
+
+1. 恢复后 `provider_requests=2` 且 `cache_hits=0` —— **重放确实重新打了 2 次真实网络请求**，不是“逻辑调用”也不是“命中缓存”。此前“崩溃导致重复外部请求”只能靠推断，现在有直接数字；
+2. 崩溃前那一次执行的请求数仍为 0（`_persist_execution` 未执行），**外部花费对系统不可见**这一缺陷依旧存在；
+3. `cache_hits=0` 说明重放没有命中缓存，原因可能是：工具改写 query（两次请求参数不同），或崩溃前的搜索尚未完成、缓存未写入。
+
+## 备份（同日）
+
+- 本地裸仓库：`D:\backups\deepresearch_agent_harness.git`（`study` / `main` 两个分支）
+- 单文件备份：`D:\backups\deepresearch_2026-12-11.bundle`（1.75MB，完整历史，已用 `git clone` 演练恢复成功）
+- 说明：原克隆为 shallow，已执行 `git fetch --unshallow` 补齐历史；`origin` 是上游作者的仓库，不可推送，故使用 `backup` 远程。
