@@ -215,6 +215,12 @@ class HarnessRuntime:
                             continue
                         raise
                     await self._assert_not_cancelled(context)
+                    # 执行阶段已产出答案：先把 driver 快照落盘，再做副作用落库。
+                    # 这样崩溃发生在落库/覆盖检查/验证阶段时，恢复能直接从快照继续，
+                    # 不必重新跑一遍（也就不会重复请求 provider）。
+                    context.workflow_state = driver.snapshot()
+                    context.budget_usage = budget.usage
+                    await self.checkpoints.save(context, "executing")
                     await self._persist_execution(context, driver, budget)
                     context.workflow_state = driver.snapshot()
                     context.budget_usage = budget.usage

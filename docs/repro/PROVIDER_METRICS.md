@@ -84,6 +84,44 @@ call 2: results=3 counters={'requests': 1, 'cache_hits': 1}
 2. 崩溃前那一次执行的请求数仍为 0（`_persist_execution` 未执行），**外部花费对系统不可见**这一缺陷依旧存在；
 3. `cache_hits=0` 说明重放没有命中缓存，原因可能是：工具改写 query（两次请求参数不同），或崩溃前的搜索尚未完成、缓存未写入。
 
+## 9A：执行阶段早检查点（2026-12-11）
+
+### 问题
+
+`executing` 的 checkpoint 原本在「落库 + 证据覆盖检查」之后才写。若进程在**研究已完成、但尚未落库**的窗口崩溃，恢复时会从 `planning` 重放，导致整段研究重跑、provider 请求重复。
+
+### 改动
+
+`runtime.py` EXECUTING 分支：`driver.execute()` 返回后**立即**保存一次 checkpoint，再做 `_persist_execution`。
+
+```python
+await self._assert_not_cancelled(context)
+context.workflow_state = driver.snapshot()      # 含 answer / results
+context.budget_usage = budget.usage
+await self.checkpoints.save(context, "executing")   # ← 新增：先存档
+await self._persist_execution(context, driver, budget)
+```
+
+### 验证
+
+- 一次正常 run 的检查点序列：`context_building → planning → executing(v3) → executing(v4) → reporting → verifying → completed`
+- **v3 的 `workflow_state` 中 `answer` 长度 15840、`results` 5 条**
+- 单测 `tests/harness/test_answered_run_skips_research.py`：答案已存在时 `execute()` 不触碰研究工具（2 passed）
+
+### 效果边界（必须写清）
+
+| 崩溃位置 | 修复前 | 修复后 |
+|---|---|---|
+| 研究已完成、落库/覆盖检查中 | 从 `planning` 重放，重跑研究 | 从 v3 恢复，**跳过研究，0 次 provider 请求** |
+| 研究进行中 | 从 `planning` 重放 | **不变，仍会重跑** |
+
+研究进行中的重放无法通过“加缓存”解决：`DeepResearchTool.thinking_stream` 内部是 `for iteration in range(max_iterations)` 的 LLM 驱动循环（`deep_research_tool.py:890`），没有“从第 N 轮继续”的接口。要做到真正的断点续研，必须改造该循环（持久化每一轮的查询与结果，并支持按轮恢复）——属于架构级改动，未包含在本次范围内。
+
+### 代价
+
+每个 run 多一条 checkpoint（`executing` 出现两次），单条约数十 KB；相对其带来的重放避免，成本可忽略。
+
+
 ## 备份（同日）
 
 - 本地裸仓库：`D:\backups\deepresearch_agent_harness.git`（`study` / `main` 两个分支）
