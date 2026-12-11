@@ -613,6 +613,8 @@ class HarnessRuntime:
         )
         if reported_tokens:
             budget.observe_tokens(reported_tokens)
+        # 预算耗尽不应吞掉本轮已抓到的证据：先记下异常，等证据落库后再抛出。
+        pending_budget_error: BudgetExceeded | None = None
         for record in records:
             if record.task_id not in live_task_ids:
                 await self.events.publish(context.run_id, "task.completed", stage="executing", payload={"task_id": record.task_id, "evidence_count": len(record.evidence)})
@@ -623,7 +625,10 @@ class HarnessRuntime:
                 existing = await self.trajectory.get_tool_call(call.tool_call_id) if self.trajectory else None
                 if existing is not None and existing.status == "completed":
                     continue
-                budget.consume_tool(tavily=call.source_mode == "web")
+                try:
+                    budget.consume_tool(tavily=call.source_mode == "web")
+                except BudgetExceeded as exc:
+                    pending_budget_error = pending_budget_error or exc
                 if self.trajectory:
                     await self.trajectory.prepare_tool_call(tool_call_id=call.tool_call_id, run_id=context.run_id, task_id=record.task_id, tool_name=call.tool_name, source_mode=context.source_mode.value, args=call.args)
                     await self.trajectory.complete_tool_call(call.tool_call_id, result=call.result, error_code="TOOL_FAILED" if call.status == "failed" else None)
@@ -654,6 +659,10 @@ class HarnessRuntime:
                 cache_hits=int(stats.get("cache_hits", 0)),
             )
             context.budget_usage = budget.usage
+
+        # 证据与计量都已落库，此时再把预算异常抛出去（由上层转成 budget_exhausted）。
+        if pending_budget_error is not None:
+            raise pending_budget_error
 
     @staticmethod
     def _token_usage_total(usage: dict[str, Any] | None) -> int:

@@ -63,3 +63,22 @@ L611-...  driver.evidence_results() → evidence_ledger.record_results(...)  ←
    → 先加后检：第 2 次调用先把计数加到 2，再与上限 1 比较，故报错信息里记录的是 2。
 2. 为什么验证阶段一项都没跑？
    → run 在执行阶段就进入终态 `budget_exhausted`，状态机不会再迁移到 `verifying`。
+
+## 修复后复测（2026-12-11）
+
+改动：`_persist_execution` 里把 `budget.consume_tool()` 的 `BudgetExceeded` **先捕获挂起**，等工具台账与证据全部落库后再抛出（`runtime.py`）。
+
+同样的实验条件（`RUN_MAX_TAVILY_CALLS=1`）：
+
+| 指标 | 修复前 | 修复后 |
+|---|---:|---:|
+| `status` | `budget_exhausted` | `budget_exhausted` |
+| `error_code` | `BUDGET_EXHAUSTED` | `BUDGET_EXHAUSTED` |
+| **`evidence` 条数** | **0** | **10** |
+| `tool_calls` 条数 | 0 | 2 |
+| `provider_requests` | — | 2 |
+| checkpoints | `…, budget_exhausted` | `context_building, planning, executing, budget_exhausted` |
+
+结论：预算耗尽不再导致“已抓到的证据全部丢失”。这次 run 的花费现在可以审计——`evidence`、`tool_calls`、`provider_requests` 三者都在，且 `checkpoints` 里保留了执行阶段的快照（第 8 课 9A 的早检查点）。
+
+行为边界：预算异常仍会让 run 进入 `budget_exhausted`（不改变失败语义），只是失败前把已经产生的事实写下来。
