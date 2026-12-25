@@ -1,7 +1,9 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 
 from backend.app.schemas import MessageCreate, RunCreate, SessionCreate
 from deepresearch_agent.agents.multi_agent.core.execution_record import ExecutionMetadata, ExecutionRecord, ToolCall
@@ -17,6 +19,7 @@ from deepresearch_agent.harness.errors import AppError, ErrorCode
 from deepresearch_agent.harness.recovery import classify_verification_failures
 from deepresearch_agent.harness.state_machine import InvalidTransition, StateMachine
 from deepresearch_agent.persistence import ArtifactStore, Database
+from deepresearch_agent.persistence.models import ToolCallModel
 from deepresearch_agent.persistence.repositories import (
     ArtifactRepository, CheckpointRepository, ContractRepository, EventRepository,
     EvidenceRepository, MessageRepository, PlanTaskToolRepository, RunRepository,
@@ -547,6 +550,78 @@ async def test_retryable_transport_error_retries_same_execution_once(database, t
     assert RetryOnceDriver.attempts == 2
     events = await EventRepository(database).list_after(run.run_id)
     assert {"run.retrying", "run.retry_resumed"}.issubset({event.event_type for event in events})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("limit", "cut"),
+    [(1, 0), (1, 1), (2, 0), (2, 1), (2, 2), (3, 0), (3, 2)],
+)
+async def test_deep_research_checkpoint_equivalence(database, tmp_path, limit, cut):
+    """两次离线请求在正常执行、落库前重启和落库后重启时必须产生相同的账本。"""
+    from deepresearch_agent.harness.workflow import DeepResearchDriver
+
+    class InjectedCrash(BaseException):
+        """绕过普通异常处理，保留刚持久化的检查点。"""
+
+    actual_calls = []
+
+    def factory(context, events=None):
+        # 重启后仅保留外部请求记录，驱动、工具和计数器从零重建。
+        provider = SimpleNamespace(provider_name="tavily", stats={"requests": 0, "cache_hits": 0})
+        tool = SimpleNamespace(max_iterations=30, provider_results=[], provider_calls=[], deep_research=None)
+
+        async def stream(query):
+            for index, item in enumerate(FakeDriver(context).results):
+                source = f"https://source-{index}.example.org/record"
+                item.metadata.source_id = item.metadata.url = source
+                call_id = f"call_offline_{len(actual_calls)}"
+                actual_calls.append((source, call_id))
+                provider.stats["requests"] += 1
+                tool.provider_calls.append({"tool_call_id": call_id, "query": f"query-{index}", "results": [item]})
+                tool.provider_results.append(item)
+            yield {"answer": "两项离线模拟检索各自返回了一条有价值的实验数据。"}
+
+        tool.thinking_stream = stream
+        agent = SimpleNamespace(research_tool=tool, retrieval_provider=provider)
+        return DeepResearchDriver(context, agent, events=events)
+
+    _, run = await create_run(
+        database, source_mode=SourceMode.WEB, budget=BudgetLimits(max_tavily_calls=limit).model_dump(),
+    )
+    runtime = build_runtime(database, tmp_path, factory)
+    if cut:
+        save = runtime.checkpoints.save
+        snapshots = 0
+
+        async def save_and_interrupt(context, stage):
+            nonlocal snapshots
+            checkpoint = await save(context, stage)
+            if stage == "executing":
+                snapshots += 1
+                if snapshots == cut:
+                    raise InjectedCrash()
+            return checkpoint
+
+        runtime.checkpoints.save = save_and_interrupt
+        with pytest.raises(InjectedCrash):
+            await runtime.execute_run(run.run_id)
+        assert (await CheckpointRepository(database).latest(run.run_id)).stage == "executing"
+        await RunRepository(database).update_status(run.run_id, status="interrupted", current_stage="interrupted")
+        runtime = build_runtime(database, tmp_path, factory)
+
+    result = await runtime.execute_run(run.run_id)
+    assert result.status is (RunStatus.BUDGET_EXHAUSTED if limit < 2 else RunStatus.COMPLETED)
+    assert len(actual_calls) == 2
+    assert result.budget_usage.tavily_calls == result.budget_usage.provider_requests == 2
+    assert result.budget_usage.tool_calls == 2
+    async with database.sessions() as session:
+        tools = await session.scalars(select(ToolCallModel).where(ToolCallModel.run_id == run.run_id))
+        assert sorted((row.tool_call_id, row.status) for row in tools) == [
+            (call_id, "completed") for _, call_id in actual_calls
+        ]
+    evidence = await EvidenceRepository(database).list_for_run(run.run_id)
+    assert sorted((item.source_id, item.tool_call_id) for item in evidence) == actual_calls
 
 
 @pytest.mark.asyncio
