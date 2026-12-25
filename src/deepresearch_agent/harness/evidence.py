@@ -94,13 +94,19 @@ class EvidenceLedger:
         return "\n".join(EvidenceLedger.summary(line, limit=12000) for line in text.splitlines())
 
     @staticmethod
+    def preserves_boundaries(source_mode: str, extra: dict) -> bool:
+        # Older web checkpoints flattened paragraphs BEFORE hashing the
+        # excerpt. Matching the hash cannot restore those missing boundaries.
+        return source_mode != SourceMode.WEB.value or extra.get("line_breaks_preserved") is True
+
+    @staticmethod
     def verification_rows(rows: list[EvidenceModel], results: Iterable[RetrievalResult]) -> list[dict]:
         """Expand only matching ledger rows. Never write excerpts back to the database."""
         available = {item.result_id: item for item in results}
         expanded = []
         for row in rows:
             text = row.summary
-            verified_excerpt = False
+            context_eligible = False
             item = available.get(row.evidence_id)
             if item and item.metadata.source_id == row.source_id and item.source_mode == row.source_mode:
                 try:
@@ -110,11 +116,11 @@ class EvidenceLedger:
                     expected = None
                 if hashlib.sha256(str(item.evidence).encode("utf-8")).hexdigest() == expected:
                     text = EvidenceLedger.verification_text(item.evidence)
-                    verified_excerpt = True
+                    context_eligible = EvidenceLedger.preserves_boundaries(row.source_mode, extra)
             expanded.append({
                 "run_id": row.run_id, "evidence_id": row.evidence_id,
                 "source_id": row.source_id, "source_mode": row.source_mode,
-                "metadata_json": row.metadata_json, "summary": text, "verified_excerpt": verified_excerpt,
+                "metadata_json": row.metadata_json, "summary": text, "context_eligible": context_eligible,
             })
         return expanded
 

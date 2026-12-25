@@ -160,6 +160,7 @@ class TavilyProvider:
             score = min(1.0, max(0.0, float(item.get("score") or 0.5)))
             extra = {
                 "untrusted_external_content": True,
+                "line_breaks_preserved": True,
                 "content_truncated": len(normalized) > 12000,
             }
             domain = domain_from_url(url)

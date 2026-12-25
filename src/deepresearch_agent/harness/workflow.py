@@ -44,7 +44,9 @@ _GROUNDING_RETRY = (
 async def _cite_report(text: str, results: list[RetrievalResult]) -> str:
     # Use precisely the text available to the verifier, in authority order for ties.
     sources = {item.result_id: EvidenceLedger.verification_text(item.evidence) for item in rank_evidence(results)}
-    return await asyncio.to_thread(add_inline_citations, sanitize_report(text), sources)
+    context_ids = {item.result_id for item in results
+                   if EvidenceLedger.preserves_boundaries(item.source_mode, item.metadata.extra)}
+    return await asyncio.to_thread(add_inline_citations, sanitize_report(text), sources, context_ids=context_ids)
 
 
 class WorkflowDriver(Protocol):

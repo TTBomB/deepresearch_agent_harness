@@ -64,9 +64,8 @@ class DeterministicVerifiers:
     def claim_support(self, infer: Inference | None = None, *, encoder: Encoder | None = None,
                       use_context: bool = False) -> ContractCheckData:
         sources = {key: str(self._get(item, "summary") or "") for key, item in self._by_id.items()}
-        # Ledger previews fold line breaks. Only hash-checked excerpts retain
-        # the original adjacency information required by the context check.
-        verified = {key for key, row in self._by_id.items() if self._get(row, "verified_excerpt") is True}
+        # Previews and legacy web excerpts may have lost their line breaks.
+        verified = {key for key, row in self._by_id.items() if self._get(row, "context_eligible") is True}
         result = EvidenceIndex(sources, infer, encoder=encoder, use_context=use_context,
                                context_ids=verified).verify(self.claims)
         check = self._check(

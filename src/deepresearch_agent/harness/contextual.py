@@ -88,6 +88,13 @@ def contextual_match(query: Passage, anchor: Passage, match: Match, windows: lis
         match = replace(match, verdict="insufficient", reason="unresolved_scope")
     if not best.relevance(query) or not best.eligible(query):
         return match
+    # A two-sentence premise could omit an immediate exception on either
+    # side. Withhold the promotion instead of silently cutting it off.
+    for adjacent in windows:
+        if adjacent.left is best.right and _RESTRICTION.search(adjacent.right.text):
+            return match
+        if adjacent.right is best.left and _RESTRICTION.search(adjacent.left.text):
+            return match
     label, confidence = infer(best.text, query.text)
     if label == "entailment" and confidence >= 0.8:
         return replace(match, verdict="supported", reason="nli_context", score=confidence,

@@ -29,7 +29,7 @@ def replay(database: Path, mode: str) -> dict:
     infer = get_inference(CLAIM_NLI_MODEL_DIR)
     encoder = get_encoder(CLAIM_RETRIEVAL_MODEL_DIR)
     stats = dict(mode=mode, verifier="local_nli" if infer else "rules", reports=0, evidence=0,
-                 context_enabled=bool(CLAIM_CONTEXT_ENABLED and infer), context_supported=0,
+                 context_enabled=bool(CLAIM_CONTEXT_ENABLED and infer), context_supported=0, context_eligible=0,
                  retrieval="multilingual_e5" if encoder else "lexical",
                  expanded=0, claims=0, supported=0, contradicted=0, insufficient=0,
                  any_supported=0, all_supported=0, invalid_snapshots=0)
@@ -59,12 +59,14 @@ def replay(database: Path, mode: str) -> dict:
             evidence = EvidenceLedger.verification_rows(rows, [] if mode == "summary" else results)
             stats["reports"] += 1
             stats["evidence"] += len(rows)
+            eligible = {item["evidence_id"] for item in evidence if item["context_eligible"]}
+            stats["context_eligible"] += len(eligible)
             stats["expanded"] += sum(len(item["summary"]) > len(row.summary) for row, item in zip(rows, evidence))
             if mode != "existing":
                 draft = re.sub(r" *" + CITATION.pattern, "", report)
                 report = add_inline_citations(
                     draft, {item["evidence_id"]: item["summary"] for item in evidence},
-                    context_ids={item["evidence_id"] for item in evidence if item["verified_excerpt"]},
+                    context_ids=eligible,
                 )
             verifier = DeterministicVerifiers(run_id=run_id, source_mode=source, report=report, evidence=evidence)
             check = verifier.claim_support(infer, encoder=encoder, use_context=CLAIM_CONTEXT_ENABLED)

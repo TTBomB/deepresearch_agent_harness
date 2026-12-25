@@ -72,6 +72,16 @@ def test_overconfident_joint_model_cannot_override_scope_and_numeric_guards(sour
     assert index.verify([cited(statement)])["supported"] == 0
 
 
+@pytest.mark.parametrize("source", [
+    "本活动面向成人和儿童。现场提供免费午餐。儿童除外。",
+    "儿童除外。本活动面向成人和儿童。现场提供免费午餐。",
+])
+def test_pair_cannot_omit_an_immediately_adjacent_exception(source):
+    claim = cited("儿童可以获得免费午餐。")
+    index = EvidenceIndex({"ev_a": source}, contextual_model, use_context=True)
+    assert index.verify([claim])["insufficient"] == 1
+
+
 def test_context_threshold_is_stricter_than_single_sentence_entailment():
     def borderline(premise, _):
         return ("entailment", 0.79) if "。" in premise else ("neutral", 0.9)
@@ -104,11 +114,47 @@ async def test_runtime_only_uses_hash_verified_excerpts_for_context(monkeypatch)
         verdict = await ContractEvaluator().evaluate(
             run_id="run", report=report, source_mode="web", consistency_passed=True,
             evidence=[{"run_id": "run", "source_id": "doc", "source_mode": "web",
-                       "evidence_id": "ev_a", "summary": TEXT, "verified_excerpt": verified}],
+                       "evidence_id": "ev_a", "summary": TEXT, "context_eligible": verified}],
         )
         assert verdict.passed is verified
         check = next(c for c in verdict.checks if c.kind == "claim_support")
         assert check.observed["actual"]["context_supported"] == int(verified)
+
+
+@pytest.mark.parametrize("stored_hash", [True, False])
+async def test_legacy_web_text_stays_available_without_joining_flattened_lines(monkeypatch, stored_hash):
+    import hashlib
+    from types import SimpleNamespace
+
+    from deepresearch_agent.agents.multi_agent.core.retrieval_result import RetrievalMetadata, RetrievalResult
+    from deepresearch_agent.config import settings
+    from deepresearch_agent.harness import local_nli, local_retrieval
+    from deepresearch_agent.harness.evidence import EvidenceLedger
+    from deepresearch_agent.harness.workflow import _cite_report
+
+    monkeypatch.setattr(settings, "CLAIM_CONTEXT_ENABLED", True)
+    monkeypatch.setattr(local_nli, "get_inference", lambda _: contextual_model)
+    monkeypatch.setattr(local_retrieval, "get_encoder", lambda _: None)
+    item = RetrievalResult(
+        result_id="ev_a", granularity="DO", evidence=TEXT, source="tavily_search", source_mode="web",
+        metadata=RetrievalMetadata(source_id="doc", source_type="webpage"),
+    )
+    digest = hashlib.sha256(TEXT.encode()).hexdigest()
+    extra = {"excerpt_sha256": digest} if stored_hash else {}
+    row = SimpleNamespace(run_id="run", source_id="doc", source_mode="web", evidence_id="ev_a",
+                          summary="preview", content_hash=digest, metadata_json=json.dumps({"extra": extra}))
+    [old] = EvidenceLedger.verification_rows([row], [item])
+    assert old["summary"] == TEXT and not old["context_eligible"]
+    assert "[ev_a]" not in await _cite_report(CLAIM, [item])
+    assert "[ev_a]" in await _cite_report("北岸图书馆开放新馆。", [item])
+    item.metadata.extra["line_breaks_preserved"] = True
+    assert "[ev_a]" in await _cite_report(CLAIM, [item])
+    # The checkpoint cannot authorize a pair when the stored ledger does not.
+    assert not EvidenceLedger.verification_rows([row], [item])[0]["context_eligible"]
+    row.metadata_json = json.dumps({"extra": {**extra, "line_breaks_preserved": True}})
+    assert EvidenceLedger.verification_rows([row], [item])[0]["context_eligible"]
+    item.evidence += "修改。"
+    assert not EvidenceLedger.verification_rows([row], [item])[0]["context_eligible"]
 
 
 def test_context_development_and_holdout_are_disjoint():

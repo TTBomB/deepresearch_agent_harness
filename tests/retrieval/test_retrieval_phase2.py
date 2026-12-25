@@ -156,6 +156,7 @@ def test_tavily_preserves_line_boundaries_without_changing_deduplication(tmp_pat
     ]}, artifact=None)
     assert len(results) == 1
     assert results[0].evidence == "First sentence.\nSecond sentence."
+    assert results[0].metadata.extra["line_breaks_preserved"] is True
     assert results[0].metadata.content_hash == content_hash(raw)
 
 
