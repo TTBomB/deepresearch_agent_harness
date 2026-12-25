@@ -4,6 +4,7 @@
 根据 PlanExecutionSignal 调度不同类型的 Worker 执行任务，支持串行与并行模式。
 """
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextvars import copy_context
 from typing import Callable, Dict, List, Optional, Tuple
 import logging
 
@@ -95,7 +96,7 @@ class WorkerCoordinator:
         effective_mode = self._resolve_execution_mode(signal.execution_mode)
         if effective_mode == "parallel":
             results = self._execute_parallel(
-                state, signal, task_map, progress_callback=progress_callback,
+                state, signal, task_map, stop_predicate=stop_predicate, progress_callback=progress_callback,
             )
         else:
             results = self._execute_sequential(
@@ -188,6 +189,7 @@ class WorkerCoordinator:
         signal: PlanExecutionSignal,
         task_map: Dict[str, TaskNode],
         *,
+        stop_predicate: Optional[Callable[[], bool]] = None,
         progress_callback: Optional[Callable[[str, TaskNode, Optional[ExecutionRecord]], None]] = None,
     ) -> List[ExecutionRecord]:
         results: List[ExecutionRecord] = []
@@ -200,7 +202,8 @@ class WorkerCoordinator:
         if not pending:
             return results
 
-        max_workers = min(self.max_parallel_workers, max(1, len(pending)))
+        run_limit = state.budget_state.get("limits", {}).get("max_concurrency", self.max_parallel_workers)
+        max_workers = min(self.max_parallel_workers, max(1, int(run_limit)), len(pending))
         inflight: Dict[object, str] = {}
         task_status: Dict[str, str] = {task_id: "pending" for task_id in pending}
         sequence_index = {task_id: index for index, task_id in enumerate(sequence)}
@@ -211,6 +214,11 @@ class WorkerCoordinator:
 
                 for task_id in list(pending):
                     if len(inflight) >= max_workers:
+                        break
+                    if stop_predicate is not None and stop_predicate():
+                        # Let already submitted work settle. The remainder is
+                        # deferred, not failed or dependency-blocked.
+                        pending.clear()
                         break
 
                     status = task_status.get(task_id)
@@ -224,8 +232,9 @@ class WorkerCoordinator:
                         if progress_callback is not None:
                             progress_callback("task.started", task, None)
                         future = executor.submit(
+                            copy_context().run,
                             self._execute_isolated_task,
-                            shared_state=state,
+                            isolated_state=state.model_copy(deep=True),
                             signal=signal,
                             task=task,
                             task_map=task_map,
@@ -320,13 +329,17 @@ class WorkerCoordinator:
     def _execute_isolated_task(
         self,
         *,
-        shared_state: PlanExecuteState,
+        isolated_state: PlanExecuteState,
         signal: PlanExecutionSignal,
         task: TaskNode,
         task_map: Dict[str, TaskNode],
     ) -> Tuple[bool, Optional[str], PlanExecuteState, List[ExecutionRecord]]:
         """Execute one worker against a deep state snapshot, never shared state."""
-        isolated_state = shared_state.model_copy(deep=True)
+        # The coordinator captures state before dispatch. Snapshot the maps
+        # here as workers may update nested results in place.
+        before = isolated_state.execution_context
+        if before is not None:
+            before = before.model_copy(deep=True)
         isolated_results: List[ExecutionRecord] = []
         success, reason = self._execute_single_task(
             state=isolated_state,
@@ -336,6 +349,13 @@ class WorkerCoordinator:
             results=isolated_results,
             skip_dependency_check=True,
         )
+        after = isolated_state.execution_context
+        if before is not None and after is not None:
+            for name in ("retrieval_cache", "intermediate_results", "evidence_registry", "reflection_retry_counts"):
+                prior = getattr(before, name)
+                current = getattr(after, name)
+                setattr(after, name, {key: value for key, value in current.items()
+                                      if key not in prior or prior[key] != value})
         return success, reason, isolated_state, isolated_results
 
     def _merge_isolated_state(
@@ -385,7 +405,7 @@ class WorkerCoordinator:
                     shared_context.errors.append(item)
                     existing_errors.add(identity)
 
-            shared_context.updated_at = local_context.updated_at
+            shared_context.updated_at = max(shared_context.updated_at, local_context.updated_at)
 
         if shared_state.plan is not None and isolated_state.plan is not None:
             local_node = next(
