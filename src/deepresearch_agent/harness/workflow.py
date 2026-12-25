@@ -29,6 +29,7 @@ from deepresearch_agent.config.settings import (
 )
 from deepresearch_agent.evolution.skill_compiler import compile_runtime_policy, policy_prompt
 
+from .claims import chunks, clean
 from .run_context import RunContext
 from .evidence import EvidenceLedger
 from .report_safety import add_inline_citations, has_internal_material, rank_evidence, sanitize_report
@@ -60,46 +61,56 @@ class WorkflowDriver(Protocol):
     def plan_record(self) -> tuple[dict[str, Any], list[dict[str, Any]]] | None: ...
 
 
+def _cited_excerpt(item: RetrievalResult, limit: int) -> list[str]:
+    """Quote complete passages with their own ID, never a mid-sentence prefix."""
+    text = sanitize_report(EvidenceLedger.verification_text(item.evidence))
+    lines = []
+    for line in text.splitlines():
+        if line.startswith("#"):
+            continue
+        for start, end in chunks(line):
+            passage = clean(line[start:end])
+            if not passage or not re.search(r"\w", passage):
+                continue
+            if len(passage) > limit:
+                return lines
+            lines.append(f"- {passage} [{item.result_id}]")
+            limit -= len(passage)
+            if len(lines) == 4:
+                return lines
+    return lines
+
+
 def _evidence_only_report(
     results: list[RetrievalResult],
     *,
     title: str = "修复后的研究报告",
-    required_sections: list[str] | None = None,
 ) -> tuple[str, list[RetrievalResult]]:
     """Build a conservative report that cannot introduce unsupported claims."""
     selected: list[RetrievalResult] = []
     seen_ids: set[str] = set()
+    lines: list[str] = []
     for item in rank_evidence(results):
         if not item.result_id or item.result_id in seen_ids:
             continue
+        excerpt = _cited_excerpt(item, 520)
+        if not excerpt:
+            continue
+        lines.extend(excerpt)
         seen_ids.add(item.result_id)
         selected.append(item)
         if len(selected) == 6:
             break
 
-    lines: list[str] = []
-    for index, item in enumerate(selected, 1):
-        summary = re.sub(r"\[(?:ev_)?[A-Za-z0-9_-]+\]", "", str(item.evidence or ""))
-        summary = re.sub(r"\s+", " ", summary).strip()
-        if len(summary) > 520:
-            summary = summary[:517].rstrip() + "…"
-        if summary:
-            lines.append(f"{index}. {summary} [{item.result_id}]")
-
     if not lines:
         return f"# {title}\n\n## 证据支持的要点\n\n当前没有可用于修复报告的有效证据。", []
 
     sections = [f"# {title}", "## 证据支持的要点", "\n".join(lines)]
-    existing = {"证据支持的要点", "局限"}
-    first_id = selected[0].result_id
-    for name in required_sections or []:
-        clean_name = str(name).strip()
-        if clean_name and clean_name not in existing:
-            sections.extend([f"## {clean_name}", f"本节仅保留上方证据能够直接支持的内容。 [{first_id}]"])
-            existing.add(clean_name)
+    # Required sections are checked again normally. Do not create empty sections
+    # or attach the first source to boilerplate to satisfy a heading check.
     sections.extend([
         "## 局限",
-        "本报告由一致性门禁触发保守修复，仅保留当前 Run 证据能够直接支持的陈述；被判定为不一致或无法就近引用的原报告内容已移除。",
+        "初稿未通过核验。以上摘录仅涵盖本次检索到的部分材料，未核实的结论已省略。",
     ])
     return "\n\n".join(sections), selected
 
@@ -298,7 +309,7 @@ class PlanExecuteReportDriver:
         outline = ReportOutline(
             report_type="long_document",
             title="研究报告（预算保护模式）",
-            abstract="执行阶段已接近预留边界，报告以确定性 Evidence Card 形式完整交付。",
+            abstract="本次运行接近预算上限，以下仅展示部分证据。完整证据可在台账中查阅。",
             sections=sections,
         )
         routing = pipeline.route_cards(cards, outline)
@@ -321,16 +332,14 @@ class PlanExecuteReportDriver:
                 if card.conflict_findings:
                     conflict = self._clean_fallback_claim(card.conflict_findings[0])
                     if conflict:
-                        lines.append(f"  - 冲突或不一致：{conflict} [{evidence_id}]")
+                        lines.append(f"  - {conflict} [{evidence_id}]")
                 if card.limitations:
                     limitation = self._clean_fallback_claim(card.limitations[0])
                     if limitation:
-                        lines.append(f"  - 局限：{limitation} [{evidence_id}]")
+                        lines.append(f"  - {limitation} [{evidence_id}]")
                 if len(seen_claims) >= 4:
                     break
-            content = "\n".join(lines) or "当前证据不足以形成可靠结论。"
-            if len(assigned) > len(seen_claims):
-                content += f"\n\n本节另有 {len(assigned) - len(seen_claims)} 条证据保存在证据台账中，可在报告的“证据”视图核查。"
+            content = "\n".join(lines)
             section_contents.append(SectionContent(
                 section_id=section.section_id,
                 title=section.title,
@@ -338,9 +347,11 @@ class PlanExecuteReportDriver:
                 used_evidence_ids=assigned,
             ))
             processed_ids.extend(assigned)
-        report_parts = [f"# {outline.title}", outline.abstract or ""]
+        report_parts = [f"# {outline.title}"]
         for section, content in zip(outline.sections, section_contents):
-            report_parts.extend([f"## {section.title}", content.content])
+            if content.content:
+                report_parts.extend([f"## {section.title}", content.content])
+        report_parts.extend(["## 局限", outline.abstract or ""])
         # Full coverage lives in structured metadata and the Evidence Ledger.
         _, annex_ids = pipeline.annex(cards)
         final_report = "\n\n".join(part for part in report_parts if part).strip()
@@ -425,16 +436,12 @@ class PlanExecuteReportDriver:
             if len(selected) == 3:
                 break
         lines: list[str] = []
-        for index, item in enumerate(selected, 1):
-            summary = re.sub(r"\s+", " ", str(item.evidence or "")).strip()
-            if len(summary) > 420:
-                summary = summary[:417].rstrip() + "…"
-            lines.append(f"{index}. {summary} [{item.result_id}]")
+        for item in selected:
+            lines.extend(_cited_excerpt(item, 420))
         if not lines:
             lines.append("当前私有库没有检索到可直接支持该问题的证据。")
         body = "\n".join(lines)
-        count_note = f"本次仅检索到 {len(selected)} 条不重复且直接相关的证据；" if len(selected) < 3 else ""
-        limitation = f"{count_note}当前回答严格限于本次检索到的库内证据，未被证据直接覆盖的治疗细节不作推断。"
+        limitation = "以上仅摘录本次检索到的部分材料，无法覆盖全部细节。"
         final_report = f"# 研究报告\n\n## 证据支持的要点\n\n{body}\n\n## 局限\n\n{limitation}"
         outline = ReportOutline(
             report_type="short_answer",
@@ -467,10 +474,7 @@ class PlanExecuteReportDriver:
                 report = verified_report
                 selected = [item for item in all_evidence if f"[{item.result_id}]" in report]
             else:
-                report, selected = _evidence_only_report(
-                    all_evidence,
-                    required_sections=list(self.context.config_snapshot.get("required_sections", [])),
-                )
+                report, selected = _evidence_only_report(all_evidence)
             if not selected:
                 return False
             try:
@@ -752,10 +756,7 @@ class DeepResearchDriver:
         if verified_report:
             self._report = verified_report
         elif set(failures) & {"citation_integrity", "report_consistency"}:
-            self._report, selected = _evidence_only_report(
-                self.results,
-                required_sections=list(self.context.config_snapshot.get("required_sections", [])),
-            )
+            self._report, selected = _evidence_only_report(self.results)
             if not selected:
                 return False
         if "source_diversity" in failures and "局限" not in self._report:

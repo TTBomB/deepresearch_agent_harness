@@ -1,6 +1,10 @@
-from deepresearch_agent.harness.contracts import SourceMode
 from types import SimpleNamespace
 
+import pytest
+
+from deepresearch_agent.agents.multi_agent.core.retrieval_result import RetrievalMetadata, RetrievalResult
+from deepresearch_agent.harness.contracts import ContractEvaluator, SourceMode
+from deepresearch_agent.harness.run_context import RunContext
 from deepresearch_agent.harness.report_safety import add_inline_citations, citation_evidence_ids, has_internal_material, sanitize_report
 from deepresearch_agent.harness.verifiers.deterministic import DeterministicVerifiers
 
@@ -76,3 +80,38 @@ def test_verifier_uses_only_cited_sources_for_diversity() -> None:
         evidence=[evidence("ev_a", "doc-1"), evidence("ev_b", "doc-2")],
     )
     assert verifier.source_diversity().passed is False
+
+
+@pytest.mark.parametrize("mode", ["compact", "reserved", "repair"])
+async def test_offline_report_paths_cite_facts_without_citing_budget_notes(mode):
+    from deepresearch_agent.harness.workflow import PlanExecuteReportDriver, _evidence_only_report
+
+    context = RunContext(
+        run_id="run_test", session_id="session_test", trigger_message_id="message_test",
+        source_mode="graphrag", workflow_mode="plan_execute_report", status="reporting",
+        original_query="总结本季度的经营结果",
+    )
+    item = RetrievalResult(
+        result_id="ev_report", granularity="Chunk", source="local_search", source_mode="graphrag",
+        evidence="本季度营收增长8.5%。利润同比下降3%。", score=0.9,
+        metadata=RetrievalMetadata(source_id="doc", source_type="chunk", content_hash="a" * 64),
+    )
+    driver = PlanExecuteReportDriver(context, SimpleNamespace())
+    driver.evidence_results = lambda: [(None, None, "local_search", item)]
+    if mode == "repair":
+        body, selected = _evidence_only_report([item])
+        assert selected == [item]
+    else:
+        driver._uses_compact_report = lambda: mode == "compact"
+        driver._requires_reserved_budget_fallback = lambda: mode == "reserved"
+        body = await driver.report()
+    assert "8.5%" in body and "## 局限" in body
+    assert "[ev_" not in body.split("## 局限", 1)[1]
+    if mode != "reserved":
+        assert body.count("[ev_report]") == 2
+    verdict = await ContractEvaluator().evaluate(
+        run_id=context.run_id, source_mode=context.source_mode, report=body,
+        evidence=[{**evidence(item.result_id, "doc"), "summary": item.evidence}],
+        consistency_passed=True, evidence_card_coverage=driver.evidence_card_coverage(),
+    )
+    assert verdict.passed, verdict.failures

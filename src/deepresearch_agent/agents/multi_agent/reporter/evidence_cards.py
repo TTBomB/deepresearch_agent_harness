@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from deepresearch_agent.agents.multi_agent.core.retrieval_result import RetrievalResult
 from deepresearch_agent.agents.multi_agent.reporter.outline_builder import ReportOutline, SectionOutline
 from deepresearch_agent.context.tokens import count_tokens
+from deepresearch_agent.harness.claims import chunks
 
 
 class EvidenceCard(BaseModel):
@@ -204,7 +205,7 @@ class EvidenceCardPipeline:
     def _build_card(self, item: RetrievalResult, content_hash: str) -> EvidenceCard:
         text = self._normalize_text(item.evidence)
         summary = self._truncate_tokens(text, self.card_max_tokens)
-        sentences = [part.strip() for part in re.split(r"(?<=[。！？.!?])\s*", summary) if part.strip()]
+        sentences = [summary[a:b].strip() for a, b in chunks(summary) if summary[a:b].strip()]
         claims = sentences[:3] or ([summary] if summary else [])
         safety = [part for part in sentences if re.search(r"不良|风险|禁忌|慎用|安全|副作用|死亡", part)]
         limitations = [part for part in sentences if re.search(r"局限|不足|尚不|不确定|可能|需进一步", part)]
