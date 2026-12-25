@@ -1,6 +1,6 @@
 # 复现与修复记录（索引）
 
-本目录记录对 `deepresearch_agent_harness` 的复现实验与代码改动。每份文档都包含**可复现命令、原始数据、结论与边界**。
+本目录记录对 `deepresearch_agent_harness` 的复现实验与代码改动，包括复现命令、结果与适用边界。涉及本地报告的实验仅公开汇总数据。
 
 ## 实验类
 
@@ -15,6 +15,7 @@
 
 | 文档 | 改动 | 验证 |
 |---|---|---|
+| [CLAIM_VERIFICATION.md](CLAIM_VERIFICATION.md) | 逐条核对引用、可选本地推断、修正与重新检索 | 32 条中英文开发样例，另有 18 份旧报告的只读回放 |
 | [CHECKPOINT_RECOVERY.md](CHECKPOINT_RECOVERY.md) | 保留调用 ID 和证据关联，修复早期少计、晚期重复计数及重规划恢复 | 7 组对照全部通过，另有 12 组扩展回归和 2 份历史快照重放 |
 | [FIX_USAGE_MONOTONIC.md](FIX_USAGE_MONOTONIC.md) | 恢复时 usage 按字段取最大值（账本不回退），附开关 `USAGE_MERGE_ON_RESUME` | 163→170 tests；崩溃实验；预算边界实验 |
 | [PROVIDER_METRICS.md](PROVIDER_METRICS.md) | 新增 `provider_requests` / `provider_cache_hits` 计量 | 相同 provider 调用 → `requests=1, cache_hits=1` |
@@ -33,6 +34,11 @@
 | `4d4fc37` | 复现执行检查点前后的 4 组计量偏差 |
 | `2710753` | 按原始调用 ID 恢复证据和预算，补齐覆盖检查 |
 | `0959e68` | 增加部分落库、重规划、混合工具和旧快照测试 |
+| `93b25f9` → `8e85c48` | 先复现 7 个错误放行，再接入逐条核验 |
+| `ead2a46` → `0b1d23f` | 引入可选本地模型，按经过核对的原文补充引用 |
+| `b510bd7` → `d4a531b` | 更新恢复演练样本，加入局部修正、复验和重新检索 |
+| `3cb0372` → `6474c4c` | 比较四种检查方法，修复旧运行兼容性、主体和范围误判 |
+| `2d3cfef` → `60d6712` | 简报和预算保护模式按句引用，增加只读历史回放 |
 
 ## 已知边界（不要过度宣称）
 
