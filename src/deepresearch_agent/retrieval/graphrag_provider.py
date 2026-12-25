@@ -43,7 +43,7 @@ class GraphRAGProvider:
             raise ValueError(f"GraphRAG 不支持检索策略 {strategy}")
         self._policy.assert_tool_allowed(self.mode, strategy)
         tool = self._get_tool(strategy)
-        payload = {"query": query, "top_k": top_k, **filters.extra}
+        payload = {**filters.extra, "query": query, "top_k": top_k}
         output = await asyncio.to_thread(self._invoke, tool, payload)
         results = self._parse_results(output)
         results = self._filter_relevant(query, results)

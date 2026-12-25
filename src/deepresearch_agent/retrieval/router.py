@@ -62,6 +62,7 @@ def create_default_router() -> RetrievalRouter:
     """Build lazy GraphRAG and configured Tavily providers for real entry points."""
     from deepresearch_agent.config.settings import (
         ARTIFACT_ROOT,
+        GRAPHRAG_NATIVE_MENTIONS,
         TAVILY_API_KEY,
         TAVILY_CACHE_TTL_SECONDS,
         TAVILY_MAX_RESULTS,
@@ -70,6 +71,11 @@ def create_default_router() -> RetrievalRouter:
     )
     def build_graphrag() -> RetrievalProvider:
         from deepresearch_agent.retrieval.graphrag_provider import GraphRAGProvider
+        if GRAPHRAG_NATIVE_MENTIONS:
+            from deepresearch_agent.retrieval.neo4j_mentions import Neo4jMentionSearch
+            return GraphRAGProvider(tool_registry={
+                name: Neo4jMentionSearch(name) for name in ("hybrid_search", "local_search")
+            })
         return GraphRAGProvider()
 
     providers: dict[SourceMode, RetrievalProvider] = {
