@@ -659,7 +659,7 @@ class DeepResearchDriver:
     async def _research(self) -> None:
         tool = getattr(self.agent, "research_tool", None)
         query = self.context.model_input or self.context.resolved_query or self.context.original_query
-        if "claim_support" in (self._plan or {}).get("verification_failures", []):
+        if "claim_support" in (getattr(self, "_plan", None) or {}).get("verification_failures", []):
             query += "\n\n" + _GROUNDING_RETRY
         if tool is not None and hasattr(tool, "thinking_stream"):
             # 直接流式消费 research_tool.thinking_stream（与 LangGraph 研究节点同源），
