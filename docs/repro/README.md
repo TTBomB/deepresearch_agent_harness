@@ -18,6 +18,7 @@
 
 | 文档 | 改动 | 验证 |
 |---|---|---|
+| [COST_MONITORING.md](COST_MONITORING.md) | 按模型保存 Token 与估算费用，区分总计和小计 | 重复恢复、流式响应、缺失单价和前端构建 |
 | [CLAIM_VERIFICATION.md](CLAIM_VERIFICATION.md) | 逐条核对引用、可选本地推断、修正与重新检索 | 32 条中英文开发样例，另有 18 份旧报告的只读回放 |
 | [CHECKPOINT_RECOVERY.md](CHECKPOINT_RECOVERY.md) | 保留调用 ID 和证据关联，修复早期少计、晚期重复计数及重规划恢复 | 7 组对照全部通过，另有 12 组扩展回归和 2 份历史快照重放 |
 | [FIX_USAGE_MONOTONIC.md](FIX_USAGE_MONOTONIC.md) | 恢复时 usage 按字段取最大值（账本不回退），附开关 `USAGE_MERGE_ON_RESUME` | 163→170 tests；崩溃实验；预算边界实验 |
