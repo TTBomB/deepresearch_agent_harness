@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from functools import cached_property
 from typing import List, Dict, Any
 import time
 
@@ -12,6 +13,11 @@ from deepresearch_agent.config.settings import BASE_SEARCH_CONFIG
 
 class BaseSearchTool(ABC):
     """搜索工具基础类，为各种搜索实现提供通用功能"""
+
+    @cached_property
+    def embeddings(self):
+        """Web retrieval needs no embedding credentials or vector client."""
+        return get_embeddings_model()
     
     def __init__(self, cache_dir: str = "./cache/search", *, enable_graph: bool = True, enable_vector_cache: bool | None = None):
         """
@@ -20,9 +26,8 @@ class BaseSearchTool(ABC):
         参数:
             cache_dir: 缓存目录，用于存储搜索结果
         """
-        # 初始化大语言模型和嵌入模型
+        # 嵌入模型在实际使用向量检索时加载
         self.llm = get_llm_model()
-        self.embeddings = get_embeddings_model()
         self.default_vector_limit = BASE_SEARCH_CONFIG["vector_limit"]
         self.default_text_limit = BASE_SEARCH_CONFIG["text_limit"]
         self.default_semantic_top_k = BASE_SEARCH_CONFIG["semantic_top_k"]

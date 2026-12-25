@@ -295,6 +295,14 @@ async def test_deep_research_loop_uses_injected_provider(mode):
 
 
 def test_web_deep_research_disables_vector_cache_initialization(monkeypatch):
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+    # Exercise the real cache constructors without constructing network clients.
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(
+        "deepresearch_agent.models.get_models.PrefixAwareChatOpenAI",
+        lambda **kwargs: FakeListChatModel(responses=[]),
+    )
     calls = []
 
     def fail_if_initialized():
@@ -305,6 +313,8 @@ def test_web_deep_research_disables_vector_cache_initialization(monkeypatch):
         "deepresearch_agent.cache_manager.manager.get_cache_embedding_provider",
         fail_if_initialized,
     )
+    monkeypatch.setattr("deepresearch_agent.agents.base.get_embeddings_model", fail_if_initialized)
+    monkeypatch.setattr("deepresearch_agent.search.tool.base.get_embeddings_model", fail_if_initialized)
     from deepresearch_agent.agents.deep_research_agent import DeepResearchAgent
 
     agent = DeepResearchAgent(
@@ -317,6 +327,20 @@ def test_web_deep_research_disables_vector_cache_initialization(monkeypatch):
     assert agent.global_cache_manager.enable_vector_similarity is False
     assert agent.research_tool.cache_manager.enable_vector_similarity is False
     agent.close()
+
+
+def test_vector_lookup_initializes_one_client_on_first_access(monkeypatch):
+    calls = []
+
+    def create():
+        calls.append(1)
+        return object()
+
+    monkeypatch.setattr("deepresearch_agent.search.tool.base.get_embeddings_model", create)
+    tool = object.__new__(DeepResearchTool)
+    assert calls == []
+    assert tool.embeddings is tool.embeddings
+    assert calls == [1]
 
 
 def test_report_references_include_deterministic_source_label():

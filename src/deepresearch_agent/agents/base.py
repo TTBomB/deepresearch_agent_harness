@@ -1,5 +1,6 @@
 from typing import Annotated, Sequence, TypedDict, List, Dict, Any, AsyncGenerator, Optional
 from abc import ABC, abstractmethod
+from functools import cached_property
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, StateGraph, START
 from langgraph.prebuilt import ToolNode, tools_condition
@@ -20,6 +21,11 @@ from deepresearch_agent.config.settings import AGENT_SETTINGS
 
 class BaseAgent(ABC):
     """Agent 基类，定义通用功能和接口"""
+
+    @cached_property
+    def embeddings(self):
+        """Only initialize a vector client when the agent actually needs it."""
+        return get_embeddings_model()
     
     def __init__(self, cache_dir="./cache", memory_only=False, *, enable_vector_cache=None):
         """
@@ -31,7 +37,6 @@ class BaseAgent(ABC):
         # 初始化普通 LLM 和流式 LLM
         self.llm = get_llm_model()
         self.stream_llm = get_stream_llm_model()
-        self.embeddings = get_embeddings_model()
         self.default_recursion_limit = AGENT_SETTINGS["default_recursion_limit"]
         self.stream_flush_threshold = AGENT_SETTINGS["stream_flush_threshold"]
         self.deep_stream_flush_threshold = AGENT_SETTINGS["deep_stream_flush_threshold"]
