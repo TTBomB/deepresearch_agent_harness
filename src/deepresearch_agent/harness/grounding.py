@@ -22,7 +22,7 @@ _SYNONYMS = (
     (re.compile(r"净利润|净利(?!润)|\bnet profit\b"), " 净利 "),
     (re.compile(r"同比|较上年同期|与去年同期相比|\byear[- ]on[- ]year\b"), " 同比 "),
 )
-_TERMS = re.compile(r"[一-鿿]+|[a-z][a-z0-9]+")
+_TERMS = re.compile(r"[一-鿿]+|[a-z][a-z0-9]*")
 _STOP = {"the", "of", "an", "to", "is", "in", "and", "for", "on", "by", "it", "was", "are", "at", "has", "that", "this", "from", "with", "公司", "同比", "本次", "研究", "结果", "显示", "数据", "报告", "表明", "根据"}
 
 
@@ -46,14 +46,15 @@ class Match:
 
 def _passage(text: str) -> Passage:
     normalized = unicodedata.normalize("NFKC", text).casefold()
+    for pattern, replacement in _SYNONYMS:
+        normalized = pattern.sub(replacement, normalized)
+    normalized = " ".join(normalized.split())
     values = set()
     for number, unit in _VALUE.findall(normalized):
         unit = {"percent": "%", "percentage points": "个百分点", "hours": "hour"}.get(unit, unit)
         values.add((Decimal(number.replace(",", "").replace("−", "-")), unit))
     up, down = bool(_UP.search(normalized)), bool(_DOWN.search(normalized))
     bare = _NEGATIVE.sub(" ", _DOWN.sub(" ", _UP.sub(" ", normalized)))
-    for pattern, replacement in _SYNONYMS:
-        bare = pattern.sub(replacement, bare)
     terms = set()
     for word in _TERMS.findall(_VALUE.sub(" ", bare)):
         if word.isascii() or len(word) < 3:
@@ -70,6 +71,15 @@ def _overlap(claim: Passage, premise: Passage) -> float:
     return len(claim.terms & premise.terms) / max(1, len(claim.terms))
 
 
+def _covered_words(claim: Passage, premise: Passage) -> bool:
+    # A high bigram overlap can hide a different region, product or quantifier.
+    # Allow reordered Chinese words only if the individual characters are present.
+    for term in claim.terms - premise.terms:
+        if term.isascii() or not all(char in premise.normalized for char in term):
+            return False
+    return True
+
+
 def _check(claim: Passage, premise: Passage, overlap: float, infer: Inference | None) -> tuple[str, str, float]:
     if claim.normalized == premise.normalized:
         return "supported", "exact", 1.0
@@ -77,8 +87,10 @@ def _check(claim: Passage, premise: Passage, overlap: float, infer: Inference | 
     # entailment override incompatible units, trends or polarity.
     missing = claim.values - premise.values
     if missing:
+        if any(unit in {"年", "月", "日"} for _, unit in missing):
+            return "insufficient", "missing_period", overlap
         same_unit = any(unit == other for _, unit in missing for _, other in premise.values)
-        if overlap >= 0.5 and same_unit:
+        if overlap >= 0.5 and same_unit and _covered_words(claim, premise):
             return "contradicted", "value_mismatch", overlap
         return "insufficient", "missing_value_or_unit", overlap
     if overlap >= 0.5 or (not claim.terms and claim.values):
@@ -95,7 +107,8 @@ def _check(claim: Passage, premise: Passage, overlap: float, infer: Inference | 
         return "insufficient", "nli_uncertain", score
     if claim.direction and claim.direction != premise.direction:
         return "insufficient", "missing_direction", overlap
-    if overlap >= 0.65 and (len(claim.terms) >= 2 or claim.values or claim.normalized in premise.normalized):
+    if (overlap >= 0.65 and _covered_words(claim, premise)
+            and (len(claim.terms) >= 2 or claim.values or claim.normalized in premise.normalized)):
         return "supported", "text_overlap", overlap
     return "insufficient", "weak_overlap", overlap
 
@@ -127,7 +140,21 @@ class EvidenceIndex:
         ranked.sort(key=lambda item: item[2], reverse=True)
         if suggest:
             ranked = ranked[:3]
-        return [Match(key, *_check(query, premise, score, self.infer)) for key, premise, score in ranked]
+        matches = []
+        for key, premise, score in ranked:
+            decision = _check(query, premise, score, self.infer)
+            if decision[0] == "supported":
+                # An exact quote must not mask another statement about the same
+                # subject in this source. Check hard conflicts without a second model call.
+                for other in self.passages[key]:
+                    if other is premise or other.terms != premise.terms:
+                        continue
+                    alternative = _check(query, other, _overlap(query, other), None)
+                    if alternative[0] == "contradicted":
+                        decision = alternative
+                        break
+            matches.append(Match(key, *decision))
+        return matches
 
     def verify(self, claims: list[Claim]) -> dict:
         failures = []

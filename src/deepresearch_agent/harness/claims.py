@@ -17,7 +17,10 @@ _LINK = re.compile(r"!?\[([^\]]+)\]\([^)]+\)")
 _TABLE_RULE = re.compile(r"^\s*\|?[\s:|-]+\|[\s:|-]*$")
 # Keep a short, non-factual preface with its following clause. Split two
 # measurements joined by a comma so a second value cannot hide behind the first.
-_MEASURES = re.compile(r"(?:，|,(?!\d{3}(?:\D|$)))(?=[^，,。；;!?]*\d)")
+_MEASURES = re.compile(
+    r"(?:，|,(?!\d{3}(?:\D|$))|并且|而且|但|且|而|\s+(?:and|while|but)\s+(?=[a-z]))"
+    r"(?=[^，,。；;!?]*\d)", re.I,
+)
 _DATE_PREFIX = re.compile(r"(?:截至|在|于)?\s*\d{4}\s*年?(?:\s*\d{1,2}\s*月)?(?:\s*\d{1,2}\s*日)?")
 
 
@@ -38,7 +41,7 @@ def chunks(text: str):
     """Yield (start, end) offsets for sentences and independent measurements."""
     start = 0
     # IDs contain digits. Mask them without moving offsets in the original line.
-    masked = CITATION.sub(lambda m: " " * len(m[0]), text)
+    masked = CITATION.sub(lambda m: "\0" * len(m[0]), text)
     for end in [match.end() for match in _END.finditer(text)] + [len(text)]:
         for part in _MEASURES.finditer(masked, start, end):
             left = masked[start:part.start()].strip()

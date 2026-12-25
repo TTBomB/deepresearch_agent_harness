@@ -67,6 +67,30 @@ def test_do_not_treat_one_supporting_source_as_settling_a_conflict():
     assert result["failures"][0]["evidence_id"] == "ev_b"
 
 
+def test_conflicting_passages_from_the_same_source_do_not_cancel_out():
+    result = EvidenceIndex({"ev_a": "营收增长8%。营收下降8%。"}).verify(
+        extract_claims("营收增长8%。 [ev_a]")
+    )
+    assert result["contradicted"] == 1
+
+
+def test_separate_two_trends_but_keep_a_numeric_range_together():
+    claims = extract_claims("Revenue rose 8% [ev_a] and profit fell 3% [ev_b].")
+    assert [item.citations for item in claims] == [("ev_a",), ("ev_b",)]
+    assert len(extract_claims("Revenue grew between 8% and 10% [ev_a].")) == 1
+
+
+@pytest.mark.parametrize(("claim", "text"), [
+    ("华南地区本季度销量增长8%", "华北地区本季度销量增长8%"),
+    ("Product B shipped 120 units", "Product A shipped 120 units"),
+    ("本次调查覆盖了所有用户", "本次调查覆盖了120名用户"),
+    ("该公司2025年净利润为30亿元", "该公司2024年净利润为30亿元"),
+])
+def test_lexical_overlap_cannot_substitute_scope_entity_or_period(claim, text):
+    result = EvidenceIndex({"ev_a": text}).verify(extract_claims(claim + " [ev_a]"))
+    assert result["insufficient"] == 1
+
+
 @pytest.mark.parametrize(("claim", "source_text", "reason"), [
     ("营收增长18%", "营收增长8%。另有18%的员工出差。", "value_mismatch"),
     ("销量增长8个百分点", "销量增长8%", "missing_value_or_unit"),

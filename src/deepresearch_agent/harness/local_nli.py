@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
@@ -9,6 +10,15 @@ from threading import Lock
 from .grounding import Inference
 
 _LOAD_LOCK = Lock()
+
+
+def _sentence(text: str) -> str:
+    # The Markdown parser removes terminal punctuation. Restore sentence
+    # boundaries consistently for the tokenizer, including standalone excerpts.
+    text = text.strip()
+    if not text or text.endswith((".", "。", "!", "！", "?", "？")):
+        return text
+    return text + ("。" if re.search(r"[一-鿿]", text) else ".")
 
 
 @lru_cache(maxsize=1)
@@ -34,7 +44,7 @@ def _load(directory: str) -> Inference:
     max_tokens = min(int(config.get("max_position_embeddings", 512)), 512)
 
     def infer(premise: str, claim: str) -> tuple[str, float]:
-        pair = tokenizer.encode(premise, claim)
+        pair = tokenizer.encode(_sentence(premise), _sentence(claim))
         # Never discard a trailing qualifier or negation from a long input.
         if len(pair.ids) > max_tokens:
             return "neutral", 0.0
