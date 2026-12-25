@@ -90,5 +90,8 @@ def contextual_match(query: Passage, anchor: Passage, match: Match, windows: lis
         return match
     label, confidence = infer(best.text, query.text)
     if label == "entailment" and confidence >= 0.8:
-        return replace(match, verdict="supported", reason="nli_context", score=confidence, context_start=best.start)
-    return match
+        return replace(match, verdict="supported", reason="nli_context", score=confidence,
+                       context_start=best.start, context_outcome="supported")
+    # Preserve the original single-passage decision and its score. The
+    # evaluator analyzes the additional inference separately for each source.
+    return replace(match, context_outcome="below_threshold" if label == "entailment" else label)

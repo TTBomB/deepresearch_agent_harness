@@ -45,6 +45,7 @@ class Match:
     reason: str
     score: float
     context_start: int | None = None
+    context_outcome: str | None = None
 
 
 def suggested_ids(matches: list[Match]) -> list[str]:

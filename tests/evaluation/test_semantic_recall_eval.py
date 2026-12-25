@@ -15,6 +15,28 @@ def test_evaluation_separates_candidate_retrieval_and_reverified_support():
     ])
     assert result["total"] == dict(positives=2, negatives=2, retrieved_at_3=2, accepted_correct=1,
                                    reverified_correct=1, false_accepts=0, wrong_citations=0)
+    assert "context" not in result
+
+
+def test_context_outcomes_exclude_distractors_and_repeat_verification(monkeypatch):
+    def infer(premise, claim):
+        if "。" not in premise:
+            return "neutral", 0.97
+        return "entailment", 0.91 if "编程" in claim else 0.74
+
+    monkeypatch.setattr("scripts.evaluate_semantic_recall.get_inference", lambda _: infer)
+    result = evaluate([
+        {"id": "a", "group": "pair", "source": "北岸图书馆开放新馆。该馆每周提供编程课。",
+         "positive": "北岸图书馆每周提供编程课。", "negative": "北岸图书馆每周提供历史课。"},
+        {"id": "b", "group": "control", "source": "列车今日停运。",
+         "positive": "列车今日停运。", "negative": "列车今日晚点。"},
+    ], model_dir="stub", use_context=True)
+    counts = result["context"]
+    assert counts["positive"]["supported"] == counts["negative"]["below_threshold"] == 1
+    for outcomes in counts.values():
+        assert outcomes["no_window"] == 1 and sum(outcomes.values()) == 2
+    assert result["total"]["reverified_correct"] == 2
+    assert result["total"]["false_accepts"] == 0
 
 
 def test_development_and_holdout_have_no_shared_sources_or_statements():

@@ -31,6 +31,8 @@ def evaluate(cases: list[dict], model_dir: str | None = None, retrieval_dir: str
                     reverified_correct=0, wrong_citations=0, false_accepts=0)
     groups = {}
     errors = []
+    context = {kind: Counter(no_window=0, skipped=0, supported=0, below_threshold=0,
+                             neutral=0, contradiction=0) for kind in ("positive", "negative")}
     for case in cases:
         expected = "ev_" + case["id"]
         group = groups.setdefault(case["group"], Counter(positives=0, retrieved_at_3=0, accepted_correct=0))
@@ -40,6 +42,11 @@ def evaluate(cases: list[dict], model_dir: str | None = None, retrieval_dir: str
                 raise ValueError(f"Expected one uncited claim for {case['id']}/{kind}")
             ranked = index.candidate_ids(claims[0]) if kind == "positive" else []
             matches = index.match(claims[0], suggest=True)
+            if use_context:
+                # Count the paired source once during suggestion only. A second
+                # pass on accepted citations would bias this toward successes.
+                outcome = next((m.context_outcome for m in matches if m.evidence_id == expected), None)
+                context[kind][outcome or ("skipped" if expected in index.windows else "no_window")] += 1
             accepted = suggested_ids(matches)
             if kind == "positive":
                 for counter in (stats, group):
@@ -57,7 +64,10 @@ def evaluate(cases: list[dict], model_dir: str | None = None, retrieval_dir: str
                 if accepted:
                     stats["false_accepts"] += 1
                     errors.append(case["id"] + "/false_accept")
-    return {"total": stats, "groups": groups, "errors": errors}
+    result = {"total": stats, "groups": groups, "errors": errors}
+    if use_context:
+        result["context"] = context
+    return result
 
 
 def main() -> None:
