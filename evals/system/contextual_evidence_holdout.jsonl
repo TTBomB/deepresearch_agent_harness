@@ -1,0 +1,16 @@
+{"id":"fruit_stall","group":"entity","source":"水果摊把青提和黄桃分开放置。前者装在纸袋里，后者装在网兜里。","positive":"摊上的青提装在纸袋里。","negative":"摊上的黄桃装在纸袋里。"}
+{"id":"knitting_club","group":"entity","source":"小何接替小方担任编织社负责人。新负责人把每次活动的照片整理成了相册。","positive":"小何把编织社活动的照片整理成了相册。","negative":"小方把编织社活动的照片整理成了相册。"}
+{"id":"laundry","group":"entity","source":"The laundromat has a dryer next to the door and another by the window. Only the latter accepts coins.","positive":"The dryer by the window accepts coins.","negative":"The dryer next to the door accepts coins."}
+{"id":"choir","group":"time","source":"社区合唱团把排练时间从周三改到了周五。新的安排从下周起生效，本周仍按原计划排练。","positive":"社区合唱团下周五排练。","negative":"社区合唱团本周五排练。"}
+{"id":"sewing","group":"time","source":"裁缝铺每年六月都会延长营业时间。这段时间里，店铺一直营业到晚上九点。","positive":"这家裁缝铺六月营业到晚上九点。","negative":"这家裁缝铺全年都营业到晚上九点。"}
+{"id":"pottery","group":"time","source":"The pottery workshop runs on Saturday and Sunday. On the second day the doors open at noon.","positive":"The pottery workshop opens at noon on Sunday.","negative":"The pottery workshop opens at noon on Saturday."}
+{"id":"costumes","group":"condition","source":"学校剧团允许社员把演出服带回家试穿。这项安排只适用于已经登记过服装编号的社员。","positive":"社员带演出服回家试穿前须登记服装编号。","negative":"未登记服装编号的社员也能把演出服带回家试穿。"}
+{"id":"hair_salon","group":"condition","source":"理发店为常客提供一次免费修剪刘海的服务。享受这项服务还须出示当月的消费小票。","positive":"常客免费修剪刘海时要出示当月消费小票。","negative":"常客凭上个月的消费小票就能免费修剪刘海。"}
+{"id":"pet_photos","group":"condition","source":"The studio offers outdoor portraits of pets. This service is available only when the owner is present.","positive":"The owner must be present for an outdoor pet portrait at this studio.","negative":"The studio offers outdoor pet portraits even when the owner is absent."}
+{"id":"chess_room","group":"negation","source":"新开的社区棋牌室设在办公楼一层。室内严禁吸烟，门外设有吸烟区。","positive":"新开的社区棋牌室内禁止吸烟。","negative":"新开的社区棋牌室内允许吸烟。"}
+{"id":"sound_booth","group":"negation","source":"文化馆增设了一个自助录音间。使用该房间不需要缴纳押金，但必须预约。","positive":"文化馆的自助录音间免收押金。","negative":"文化馆的自助录音间可以免预约使用。"}
+{"id":"juice_bar","group":"number_binding","source":"果汁店把橙汁装进大杯，把苹果汁装进小杯。大杯的容量为450毫升，小杯的容量为300毫升。","positive":"果汁店装橙汁的杯子容量为450毫升。","negative":"果汁店装橙汁的杯子容量为300毫升。"}
+{"id":"craft_box","group":"number_binding","source":"手工课把彩纸放进了蓝色收纳盒，把卡纸放进了白色收纳盒。蓝盒里有36张纸，白盒里有24张纸。","positive":"手工课的蓝盒里有36张彩纸。","negative":"手工课的蓝盒里有24张彩纸。"}
+{"id":"camping","group":"number_binding","source":"The campers packed the tent in the red bag and the sleeping pads in the green bag. The red bag weighed 7 kg and the green one weighed 4 kg.","positive":"The bag holding the tent weighed 7 kg.","negative":"The bag holding the tent weighed 4 kg."}
+{"id":"balcony","group":"paragraph_boundary","source":"小林在阳台上种了一盆薄荷。这盆植物需要每天早晨浇水。\n\n小周在窗台养了一盆仙人掌。这盆植物每月只浇一次水。","positive":"小林的薄荷需要每天早晨浇水。","negative":"小林的薄荷每月只浇一次水。"}
+{"id":"repair_stand","group":"paragraph_boundary","source":"南门的便民摊提供磨刀服务。这项服务每次收费8元。\n\n北门的便民摊提供修伞服务。这项服务每次收费15元。","positive":"南门便民摊磨刀每次收费8元。","negative":"南门便民摊磨刀每次收费15元。"}
