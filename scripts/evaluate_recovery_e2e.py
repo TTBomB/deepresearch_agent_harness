@@ -80,7 +80,7 @@ class DeterministicRecoveryDriver:
             RetrievalResult(
                 result_id=f"raw-recovery-{index}",
                 granularity="Chunk",
-                evidence=f"Durable recovery evidence {index}",
+                evidence=f"恢复测试样本 {index}。故障恢复测试使用持久化检查点。",
                 metadata=RetrievalMetadata(
                     source_id=f"recovery-doc-{index}",
                     source_type="chunk",
@@ -112,8 +112,8 @@ class DeterministicRecoveryDriver:
     async def report(self):
         self._report = (
             "# 故障恢复评测报告\n\n"
-            f"恢复后的结论由证据 [{self.results[0].result_id}] "
-            f"和 [{self.results[1].result_id}] 支持。\n\n"
+            f"故障恢复测试使用持久化检查点。 [{self.results[0].result_id}] "
+            f"[{self.results[1].result_id}]\n\n"
             "## 方法\n\n使用持久化 Checkpoint 与 Evidence Ledger。"
         )
         return self._report
