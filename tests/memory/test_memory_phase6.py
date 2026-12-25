@@ -31,6 +31,63 @@ async def new_session(database, title="memory"):
     return await SessionRepository(database).create(SessionCreate(title=title))
 
 
+async def active_memory(repository, text, ref, **values):
+    item = await repository.create_candidate(
+        content=text, scope="project", kind="fact", provenance_refs=[ref], confidence=0.9,
+    )
+    await repository.update_lifecycle(item.memory_id, status="active", **values)
+    return item.memory_id
+
+
+@pytest.mark.asyncio
+async def test_memory_recall_requires_contiguous_terms_and_budget(database):
+    repository = MemoryRepository(database)
+    await active_memory(repository, "上，海运与 SQLite", "run:1")
+    retriever = MemoryRetriever(repository, max_chars=8)
+    for query in ("", "？？", "上海"):
+        assert await retriever.retrieve(query, session_id="s") == []
+    for limit in (0, -1):
+        assert await retriever.retrieve("SQLite", session_id="s", max_chars=limit) == []
+    assert await MemoryRetriever(repository, max_chars=0).retrieve("SQLite", session_id="s") == []
+
+
+@pytest.mark.asyncio
+async def test_memory_recall_preserves_qualifiers_and_skips_duplicates(database):
+    repository = MemoryRepository(database)
+    await active_memory(repository, "本地 SQLite 允许写入，但仅限隔离测试实例", "run:1")
+    for ref in ("run:2", "run:3"):
+        await active_memory(repository, "SQLite 只读", ref)
+    retriever = MemoryRetriever(repository, max_chars=19)
+    hits = await retriever.retrieve("本地 SQLite", session_id="s")
+    assert [hit.content for hit in hits] == ["SQLite 只读"]
+    assert hits[0].provenance_refs in (["run:2"], ["run:3"])
+
+
+@pytest.mark.asyncio
+async def test_memory_recall_skips_invalid_rows_and_future_or_expired_facts(database):
+    repository = MemoryRepository(database)
+    valid = await active_memory(repository, "SQLite 正常", "run:1")
+    await active_memory(repository, "SQLite 损坏", "run:2", provenance_json="{")
+    await active_memory(repository, "SQLite 形状错误", "run:3", provenance_json='"run:3"')
+    await active_memory(repository, "SQLite 无来源", "run:4", provenance_json="[]")
+    await active_memory(repository, "SQLite 尚未生效", "run:5", valid_from="2999-01-01T00:00:00Z")
+    await active_memory(repository, "SQLite 已过期", "run:6", expires_at="2000-01-01T00:00:00Z")
+    hits = await MemoryRetriever(repository).retrieve("SQLite", session_id="s")
+    assert [hit.memory_id for hit in hits] == [valid]
+
+
+@pytest.mark.asyncio
+async def test_memory_review_uses_whole_reference_ids(database):
+    repository = MemoryRepository(database)
+    exact = await active_memory(repository, "第一条", "run:a_1")
+    other = await active_memory(repository, "第二条", "run:a_10")
+    wildcard = await active_memory(repository, "第三条", "run:ax1")
+    assert await repository.mark_provenance_for_review("run:a_1") == [exact]
+    assert (await repository.get(exact)).status == "candidate"
+    for key in (other, wildcard):
+        assert (await repository.get(key)).status == "active"
+
+
 class FakeMemoryLlm:
     def __init__(self, payload):
         self.payload = payload

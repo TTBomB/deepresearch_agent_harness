@@ -29,6 +29,19 @@ def memory_service(database, **limits):
     return MemoryService(MemoryRepository(database), AuditRepository(database), **limits)
 
 
+@pytest.mark.asyncio
+async def test_snapshot_excludes_invalid_provenance_and_future_entries(database):
+    service = memory_service(database)
+    repo = MemoryRepository(database)
+    for text, extra in (("可用", {}), ("损坏", {"provenance_json": "{"}),
+                        ("未来", {"valid_from": "2999-01-01T00:00:00Z"})):
+        entry = await repo.create_candidate(content=text, scope="project", kind="fact",
+                                            provenance_refs=["run:1"], confidence=0.9)
+        await repo.update_lifecycle(entry.memory_id, status="active", **extra)
+    snapshot = await service.build_snapshot()
+    assert [row["content"] for row in snapshot["items"]["project"]] == ["可用"]
+
+
 async def create_run(database, session_id: str, content: str, client_id: str):
     return await RunRepository(database).create_for_user_message(
         MessageCreate(session_id=session_id, role="user", content=content, client_message_id=client_id),

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import Any
 
 from deepresearch_agent.context.tokens import count_tokens
 from deepresearch_agent.persistence.repositories import AuditRepository, MemoryRepository
-from deepresearch_agent.persistence.repositories.utils import utc_now_iso
+from deepresearch_agent.persistence.repositories.utils import memory_refs, utc_now_iso
 
 from .policies import MemoryPolicy
 from .retriever import lexical_terms
@@ -101,6 +100,8 @@ class CuratedMemoryService:
             await self.audit.append(action="memory.rejected_by_policy", entity_type="memory", entity_id="pending", payload={"reason": verdict.reason})
             raise MemoryRejected(verdict.reason or "Memory policy rejected")
         refs = list(provenance_refs or [])
+        if any(not isinstance(ref, str) or not ref.strip() for ref in refs):
+            raise MemoryRejected("记忆来源必须是非空字符串")
         if selected_target == "project" and kind in {"fact", "decision"} and not refs:
             raise MemoryRejected("项目事实或决策必须包含 provenance")
 
@@ -185,12 +186,13 @@ class CuratedMemoryService:
         groups: dict[str, list[dict[str, Any]]] = {"user": [], "project": []}
         for item in items:
             target = self._target(item)
-            if target in groups:
+            refs = memory_refs(item)
+            if target in groups and refs is not None:
                 groups[target].append({
                     "memory_id": item.memory_id, "target": target, "kind": item.kind,
                     "status": item.status, "created_by": item.created_by,
                     "content": item.content,
-                    "provenance_refs": json.loads(item.provenance_json or "[]"),
+                    "provenance_refs": refs,
                     "updated_at": item.updated_at,
                 })
         rendered_parts = []
@@ -218,7 +220,7 @@ class CuratedMemoryService:
         return {
             "memory_id": item.memory_id, "target": target, "scope": target,
             "kind": item.kind, "content": item.content,
-            "provenance_refs": json.loads(item.provenance_json or "[]"),
+            "provenance_refs": memory_refs(item) or [],
             "confidence": item.confidence,
             "status": "archived" if item.status == "expired" else item.status,
             "created_by": item.created_by, "expires_at": item.expires_at,

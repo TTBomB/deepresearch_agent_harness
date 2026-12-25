@@ -13,7 +13,7 @@ from deepresearch_agent.persistence.models import (
     SkillCandidateModel, SkillDeploymentModel, SkillReadMarkModel, SkillVersionModel,
 )
 
-from .utils import json_text, new_id, utc_now_iso
+from .utils import json_text, memory_refs, new_id, utc_now_iso
 
 
 class MemoryRepository:
@@ -46,6 +46,7 @@ class MemoryRepository:
         async with self.database.sessions() as session:
             statement = select(MemoryModel).where(
                 MemoryModel.deleted_at.is_(None), MemoryModel.status.in_(statuses),
+                MemoryModel.valid_from <= now,
                 (MemoryModel.expires_at.is_(None) | (MemoryModel.expires_at > now)),
                 ((MemoryModel.scope.in_(("project", "domain", "user"))) | (MemoryModel.session_id == session_id)),
             ).order_by(MemoryModel.confidence.desc(), MemoryModel.updated_at.desc()).limit(limit)
@@ -63,7 +64,10 @@ class MemoryRepository:
             if target is not None:
                 statement = statement.where(effective_target == target)
             if now is not None:
-                statement = statement.where(MemoryModel.expires_at.is_(None) | (MemoryModel.expires_at > now))
+                statement = statement.where(
+                    MemoryModel.valid_from <= now,
+                    MemoryModel.expires_at.is_(None) | (MemoryModel.expires_at > now),
+                )
             statement = statement.order_by(effective_target, MemoryModel.updated_at, MemoryModel.memory_id).limit(limit)
             return list((await session.execute(statement)).scalars())
 
@@ -107,8 +111,10 @@ class MemoryRepository:
         async with self.database.transaction() as session:
             rows = list((await session.execute(select(MemoryModel).where(
                 MemoryModel.deleted_at.is_(None), MemoryModel.status == "active",
-                MemoryModel.kind == "fact", MemoryModel.provenance_json.contains(provenance_ref),
+                MemoryModel.kind == "fact",
+                MemoryModel.provenance_json.contains(json_text(provenance_ref), autoescape=True),
             ))).scalars())
+            rows = [row for row in rows if provenance_ref in (memory_refs(row) or [])]
             now = utc_now_iso()
             for row in rows:
                 row.status = "candidate"

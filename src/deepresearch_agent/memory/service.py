@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from deepresearch_agent.persistence.repositories import AuditRepository, MemoryRepository
+from deepresearch_agent.persistence.repositories.utils import memory_refs
 
 from .policies import MemoryPolicy
 from .retriever import lexical_terms
@@ -82,7 +82,7 @@ class MemoryService:
         return {
             "memory_id": item.memory_id, "session_id": item.session_id, "scope": item.scope,
             "kind": item.kind, "content": item.content,
-            "provenance_refs": json.loads(item.provenance_json or "[]"), "confidence": item.confidence,
+            "provenance_refs": memory_refs(item) or [], "confidence": item.confidence,
             "valid_from": item.valid_from, "expires_at": item.expires_at, "supersedes": item.supersedes,
             "status": item.status, "created_by": item.created_by,
             "created_at": item.created_at, "updated_at": item.updated_at,
