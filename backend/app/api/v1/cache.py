@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from deepresearch_agent.models.prefix_cache import tracker
+from deepresearch_agent.models.costs import estimate_llm_cost
 
 router = APIRouter(tags=["cache"])
 
@@ -10,4 +11,5 @@ router = APIRouter(tags=["cache"])
 @router.get("/cache/stats")
 async def cache_stats():
     """返回进程启动以来的前缀缓存命中统计（全局 + 按模型）。"""
-    return tracker.global_snapshot()
+    snapshot = tracker.global_snapshot()
+    return {**snapshot, "cost_estimate": estimate_llm_cost(snapshot["per_model"])}

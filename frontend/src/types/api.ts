@@ -16,6 +16,8 @@ export interface RunUsage {
   usage?: {
     tool_calls?: number; tavily_calls?: number; replans?: number; task_retries?: number;
     llm_tokens?: number; elapsed_seconds?: number;
+    llm_by_model?: Record<string, CacheTotals>;
+    cost_estimate?: {status: string; currency: string | null; total: string | null; subtotal: string | null};
     prefix_cache_requests?: number; prefix_cache_hit_tokens?: number; prefix_cache_miss_tokens?: number;
   };
 }

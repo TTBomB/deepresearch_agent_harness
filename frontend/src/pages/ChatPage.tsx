@@ -78,6 +78,7 @@ function ExecCard({ feed, run }: {feed: StageFeed; run: Run | null}) {
   }, [displayRows.length, lastLive?.query]);
 
   const usage = run?.usage?.usage;
+  const cost = usage?.cost_estimate;
   const limits = run?.usage?.limits;
   const toolPct = usage?.tool_calls && limits?.max_tool_calls ? Math.min(100, Math.round((usage.tool_calls / limits.max_tool_calls) * 100)) : 0;
   const cachePct = cacheHitRate(usage?.prefix_cache_hit_tokens, usage?.prefix_cache_miss_tokens);
@@ -107,6 +108,17 @@ function ExecCard({ feed, run }: {feed: StageFeed; run: Run | null}) {
         <span>工具调用</span>
         <span className="budget-fill-track"><i className="budget-fill" style={{ width: `${toolPct}%` }} /></span>
         <span className="budget-num">{usage.tool_calls} / {limits.max_tool_calls}</span>
+      </div>
+    )}
+    {usage?.llm_tokens != null && usage.llm_tokens > 0 && (
+      <div className="budget-row compact">
+        <span>模型用量</span>
+        <span className="budget-num">{formatTokens(usage.llm_tokens)} tokens</span>
+        {cost?.subtotal != null && <span className="budget-num">
+          {cost.total == null ? "已计价部分" : "估算费用"} {cost.currency} {cost.subtotal}
+        </span>}
+        {cost?.status === "invalid" && <span>单价配置无效</span>}
+        {cost?.status === "partial" && cost.subtotal == null && <span>缺少可用单价或用量</span>}
       </div>
     )}
     {cachePct != null && (
