@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .claims import CITATION, extract_claims
-from .grounding import EvidenceIndex
+from .grounding import EvidenceIndex, suggested_ids
 
 _THINK = re.compile(r"<think\b[^>]*>.*?</think\s*>", re.I | re.S)
 _UNCLOSED_THINK = re.compile(r"<think\b[^>]*>.*$", re.I | re.S)
@@ -77,22 +77,21 @@ def citation_evidence_ids(items: Sequence[Any], *, limit: int = 5) -> list[str]:
 
 def add_inline_citations(text: str, evidence: Mapping[str, str]) -> str:
     """Fill missing references from supporting passages. Keep explicit IDs for audit."""
-    from deepresearch_agent.config.settings import CLAIM_NLI_MODEL_DIR
+    from deepresearch_agent.config.settings import CLAIM_NLI_MODEL_DIR, CLAIM_RETRIEVAL_MODEL_DIR
     from .local_nli import get_inference
+    from .local_retrieval import get_encoder
 
     if not isinstance(evidence, Mapping) or not evidence:
         return text.strip()
     sources = {key: value for key, value in evidence.items() if CITATION.fullmatch(f"[{key}]")}
-    index = EvidenceIndex(sources, get_inference(CLAIM_NLI_MODEL_DIR))
+    index = EvidenceIndex(sources, get_inference(CLAIM_NLI_MODEL_DIR),
+                          encoder=get_encoder(CLAIM_RETRIEVAL_MODEL_DIR))
     lines = text.splitlines()
     # Work backwards so each offset stays valid as citations are inserted.
     for claim in reversed(extract_claims(text)):
         if claim.citations:
             continue
-        matches = index.match(claim, suggest=True)
-        if any(item.verdict == "contradicted" for item in matches):
-            continue
-        chosen = [item.evidence_id for item in matches if item.verdict == "supported"][:2]
+        chosen = suggested_ids(index.match(claim, suggest=True))
         if chosen:
             refs = " ".join(f"[{key}]" for key in chosen)
             line = lines[claim.line - 1]

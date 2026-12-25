@@ -7,6 +7,7 @@ from typing import Any
 from deepresearch_agent.harness.claims import CITATION as _CITATION, extract_claims
 from deepresearch_agent.harness.contracts import ContractCheckData, SourceMode
 from deepresearch_agent.harness.grounding import EvidenceIndex, Inference
+from deepresearch_agent.harness.local_retrieval import Encoder
 from deepresearch_agent.harness.report_safety import has_internal_material
 
 
@@ -60,9 +61,9 @@ class DeterministicVerifiers:
         passed = bool(headings) and not missing and not has_internal_material(self.report)
         return self._check("required_section", passed, expected=required_sections or "至少一个非空 Markdown 标题", observed={"headings": headings, "missing": missing}, explanation="报告必需章节存在且非空")
 
-    def claim_support(self, infer: Inference | None = None) -> ContractCheckData:
+    def claim_support(self, infer: Inference | None = None, *, encoder: Encoder | None = None) -> ContractCheckData:
         sources = {key: str(self._get(item, "summary") or "") for key, item in self._by_id.items()}
-        result = EvidenceIndex(sources, infer).verify(self.claims)
+        result = EvidenceIndex(sources, infer, encoder=encoder).verify(self.claims)
         check = self._check(
             "claim_support", bool(self.claims) and result["supported"] == len(self.claims),
             expected="逐条核对主张与所引证据，存在明确冲突或证据不足时不通过",
@@ -72,7 +73,7 @@ class DeterministicVerifiers:
             ),
         )
         check.verifier = "claim_" + result["mode"]
-        check.verifier_version = "2.0"
+        check.verifier_version = "2.1" if encoder else "2.0"
         return check
 
     def report_consistency(self, consistency_passed: bool | None) -> ContractCheckData:

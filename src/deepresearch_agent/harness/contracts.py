@@ -107,8 +107,9 @@ class ContractEvaluator:
         consistency_passed: Optional[bool] = None,
         evidence_card_coverage: Optional[Dict[str, Any]] = None,
     ) -> ContractVerdict:
-        from deepresearch_agent.config.settings import CLAIM_NLI_MODEL_DIR
+        from deepresearch_agent.config.settings import CLAIM_NLI_MODEL_DIR, CLAIM_RETRIEVAL_MODEL_DIR
         from .local_nli import get_inference
+        from .local_retrieval import get_encoder
         from .verifiers import DeterministicVerifiers
 
         verifier = DeterministicVerifiers(
@@ -119,7 +120,9 @@ class ContractEvaluator:
         )
         # Tokenization, model initialization and inference must not stall SSE
         # or other Runs on the same event loop.
-        support = await asyncio.to_thread(lambda: verifier.claim_support(get_inference(CLAIM_NLI_MODEL_DIR)))
+        support = await asyncio.to_thread(lambda: verifier.claim_support(
+            get_inference(CLAIM_NLI_MODEL_DIR), encoder=get_encoder(CLAIM_RETRIEVAL_MODEL_DIR),
+        ))
         checks = [
             verifier.source_match(),
             verifier.min_evidence(min_evidence),

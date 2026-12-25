@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from .claims import Claim, chunks, clean
+from .local_retrieval import Encoder, PassageRanker
 
 Inference = Callable[[str, str], tuple[str, float]]
 _UP = re.compile(r"增长|增加|上涨|上升|提高|提升|攀升|上调|增至|\b(?:rose|risen|rise[sn]?|grew|grow[ns]?|increas(?:e[ds]?|ing)|up)\b")
@@ -42,6 +43,21 @@ class Match:
     verdict: str
     reason: str
     score: float
+
+
+def suggested_ids(matches: list[Match]) -> list[str]:
+    """Do not pick a side if retrieved sources disagree."""
+    if any(item.verdict == "contradicted" for item in matches):
+        return []
+    return [item.evidence_id for item in matches if item.verdict == "supported"][:2]
+
+
+def _script(text: str) -> str | None:
+    if re.search(r"[一-鿿]", text):
+        return "han"
+    if re.search(r"[a-zA-Z]{2,}", text):
+        return "latin"
+    return None
 
 
 def _passage(text: str) -> Passage:
@@ -116,45 +132,88 @@ def _check(claim: Passage, premise: Passage, overlap: float, infer: Inference | 
 class EvidenceIndex:
     """Index only the current Run's evidence. Never feed other claims into a pair."""
 
-    def __init__(self, sources: Mapping[str, str], infer: Inference | None = None):
+    def __init__(self, sources: Mapping[str, str], infer: Inference | None = None,
+                 *, encoder: Encoder | None = None):
         self.infer = infer
+        self.ranker = PassageRanker(encoder) if encoder else None
         self.passages = {}
         for key, text in sources.items():
             parts = (clean(line[a:b]) for line in text.splitlines() for a, b in chunks(line))
             self.passages[key] = [_passage(part) for part in parts if part]
 
+    def _rank(self, query: Passage, ids: tuple[str, ...], *, suggest: bool,
+              semantic: bool) -> list[tuple[str, Passage]]:
+        # Scope before encoding. A previously indexed document must never be
+        # considered for a claim that explicitly cites a different source.
+        scores = self.ranker.scores(
+            query.text, (p.text for key in ids for p in self.passages.get(key, ())),
+        ) if semantic and self.ranker else {}
+
+        def priority(p: Passage) -> tuple[float, int, bool]:
+            overlap = _overlap(query, p)
+            if scores:
+                # Keep a small lexical tie-breaker for shared names and terms.
+                return scores[p.text] + 0.05 * overlap, 0, False
+            return overlap, len(p.values & query.values), p.normalized == query.normalized
+
+        ranked = [(key, max(self.passages[key], key=priority)) for key in ids if self.passages.get(key)]
+        ranked.sort(key=lambda item: priority(item[1])[0], reverse=True)
+        if not suggest:
+            return ranked
+        top = ranked[:3]
+        if scores and len(ranked) > 3:
+            # Same-script distractors can crowd out translated sources. Reserve
+            # at most the last slot, without increasing the retrieval budget.
+            script = _script(query.text)
+            if script and all(_script(p.text) == script for _, p in top):
+                for alternative in ranked[3:]:
+                    if _script(alternative[1].text) not in (None, script):
+                        top[-1] = alternative
+                        break
+        return top
+
+    def candidate_ids(self, claim: Claim) -> list[str]:
+        """Measure the configured retriever independently of the verifier."""
+        ranked = self._rank(_passage(claim.text), tuple(self.passages), suggest=True,
+                            semantic=self.ranker is not None)
+        return [key for key, _ in ranked]
+
+    def _judge(self, query: Passage, key: str, premise: Passage) -> Match:
+        # Cosine similarity cannot establish support or override a hard check.
+        decision = _check(query, premise, _overlap(query, premise), self.infer)
+        if decision[0] == "supported":
+            for other in self.passages[key]:
+                if other is premise or other.terms != premise.terms:
+                    continue
+                alternative = _check(query, other, _overlap(query, other), None)
+                if alternative[0] == "contradicted":
+                    decision = alternative
+                    break
+        return Match(key, *decision)
+
     def match(self, claim: Claim, *, suggest: bool = False) -> list[Match]:
         query = _passage(claim.text)
-        ids = self.passages.keys() if suggest else claim.citations
-        ranked = []
-        for key in ids:
-            candidates = self.passages.get(key)
-            if not candidates:
-                continue
-            # Relevance comes first. A number shared with an unrelated passage
-            # must not win over the sentence about the actual subject.
-            best = max(candidates, key=lambda p: (
-                _overlap(query, p), len(p.values & query.values), p.normalized == query.normalized,
-            ))
-            ranked.append((key, best, _overlap(query, best)))
-        ranked.sort(key=lambda item: item[2], reverse=True)
+        ids = tuple(self.passages) if suggest else claim.citations
+        first = self._rank(query, ids, suggest=suggest, semantic=False)
+        checked = {(key, p.text): self._judge(query, key, p) for key, p in first}
+        matches = list(checked.values())
+        if not self.ranker or any(m.verdict == "contradicted" for m in matches):
+            return matches
+        if suggest and any(m.verdict == "supported" for m in matches):
+            return matches
+        if not suggest:
+            # One supported citation must not hide a conflict in a second,
+            # initially inconclusive citation. Do not revisit decided IDs.
+            ids = tuple(m.evidence_id for m in matches if m.verdict == "insufficient")
+        if len(ids) <= 3 and all(len(self.passages.get(key, ())) <= 1 for key in ids):
+            return matches
+        # A semantic second pass may recover abstentions only. Reuse decisions
+        # for repeated candidates, and never combine numbers across passages.
+        second = self._rank(query, ids, suggest=suggest, semantic=True)
+        updated = {key: checked.get((key, p.text)) or self._judge(query, key, p) for key, p in second}
         if suggest:
-            ranked = ranked[:3]
-        matches = []
-        for key, premise, score in ranked:
-            decision = _check(query, premise, score, self.infer)
-            if decision[0] == "supported":
-                # An exact quote must not mask another statement about the same
-                # subject in this source. Check hard conflicts without a second model call.
-                for other in self.passages[key]:
-                    if other is premise or other.terms != premise.terms:
-                        continue
-                    alternative = _check(query, other, _overlap(query, other), None)
-                    if alternative[0] == "contradicted":
-                        decision = alternative
-                        break
-            matches.append(Match(key, *decision))
-        return matches
+            return list(updated.values())
+        return [updated.get(m.evidence_id, m) for m in matches]
 
     def verify(self, claims: list[Claim]) -> dict:
         failures = []
@@ -177,4 +236,5 @@ class EvidenceIndex:
                     "reason": best.reason if best else ("missing_text" if claim.citations else "uncited"),
                 })
         return {"claims": len(claims), **counts, "failures": failures,
+                "retrieval": "multilingual_e5" if self.ranker else "lexical",
                 "mode": "local_nli" if self.infer else "rules"}
