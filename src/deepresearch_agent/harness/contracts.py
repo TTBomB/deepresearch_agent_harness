@@ -107,7 +107,7 @@ class ContractEvaluator:
         consistency_passed: Optional[bool] = None,
         evidence_card_coverage: Optional[Dict[str, Any]] = None,
     ) -> ContractVerdict:
-        from deepresearch_agent.config.settings import CLAIM_NLI_MODEL_DIR, CLAIM_RETRIEVAL_MODEL_DIR
+        from deepresearch_agent.config.settings import CLAIM_CONTEXT_ENABLED, CLAIM_NLI_MODEL_DIR, CLAIM_RETRIEVAL_MODEL_DIR
         from .local_nli import get_inference
         from .local_retrieval import get_encoder
         from .verifiers import DeterministicVerifiers
@@ -122,6 +122,7 @@ class ContractEvaluator:
         # or other Runs on the same event loop.
         support = await asyncio.to_thread(lambda: verifier.claim_support(
             get_inference(CLAIM_NLI_MODEL_DIR), encoder=get_encoder(CLAIM_RETRIEVAL_MODEL_DIR),
+            use_context=CLAIM_CONTEXT_ENABLED,
         ))
         checks = [
             verifier.source_match(),

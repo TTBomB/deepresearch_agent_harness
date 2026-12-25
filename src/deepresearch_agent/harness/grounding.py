@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from .claims import Claim, chunks, clean
+from .contextual import Window, contextual_match
 from .local_retrieval import Encoder, PassageRanker
 
 Inference = Callable[[str, str], tuple[str, float]]
@@ -43,6 +44,7 @@ class Match:
     verdict: str
     reason: str
     score: float
+    context_start: int | None = None
 
 
 def suggested_ids(matches: list[Match]) -> list[str]:
@@ -133,13 +135,37 @@ class EvidenceIndex:
     """Index only the current Run's evidence. Never feed other claims into a pair."""
 
     def __init__(self, sources: Mapping[str, str], infer: Inference | None = None,
-                 *, encoder: Encoder | None = None):
+                 *, encoder: Encoder | None = None, use_context: bool = False,
+                 context_ids: set[str] | None = None):
         self.infer = infer
         self.ranker = PassageRanker(encoder) if encoder else None
+        self.use_context = use_context and infer is not None
+        self.windows: dict[str, list[Window]] = {}
         self.passages = {}
         for key, text in sources.items():
-            parts = (clean(line[a:b]) for line in text.splitlines() for a, b in chunks(line))
-            self.passages[key] = [_passage(part) for part in parts if part]
+            parts: list[Passage] = []
+            windows: list[Window] = []
+            enabled = self.use_context and (context_ids is None or key in context_ids)
+            for line in text.splitlines():
+                previous = None
+                stops = "。！？.!?"
+                for start, end in chunks(line):
+                    raw = line[start:end].strip()
+                    part = clean(raw)
+                    if not part:
+                        previous = None
+                        continue
+                    current = _passage(part)
+                    complete = raw[-1] in stops and (not start or line[start - 1] in stops)
+                    if enabled and previous is not None and complete:
+                        gap = " " if line[start].isspace() else ""
+                        windows.append(Window(len(parts), parts[-1], current, previous + gap + part + raw[-1]))
+                    parts.append(current)
+                    # A comma-separated measurement is not a sentence boundary.
+                    previous = part + raw[-1] if complete else None
+            self.passages[key] = parts
+            if windows:
+                self.windows[key] = windows
 
     def _rank(self, query: Passage, ids: tuple[str, ...], *, suggest: bool,
               semantic: bool) -> list[tuple[str, Passage]]:
@@ -197,26 +223,33 @@ class EvidenceIndex:
         first = self._rank(query, ids, suggest=suggest, semantic=False)
         checked = {(key, p.text): self._judge(query, key, p) for key, p in first}
         matches = list(checked.values())
-        if not self.ranker or any(m.verdict == "contradicted" for m in matches):
+        if any(m.verdict == "contradicted" for m in matches):
             return matches
-        if suggest and any(m.verdict == "supported" for m in matches):
-            return matches
+        anchors = dict(first)
+        decided = suggest and any(m.verdict == "supported" for m in matches)
         if not suggest:
             # One supported citation must not hide a conflict in a second,
             # initially inconclusive citation. Do not revisit decided IDs.
             ids = tuple(m.evidence_id for m in matches if m.verdict == "insufficient")
-        if len(ids) <= 3 and all(len(self.passages.get(key, ())) <= 1 for key in ids):
-            return matches
-        # A semantic second pass may recover abstentions only. Reuse decisions
-        # for repeated candidates, and never combine numbers across passages.
-        second = self._rank(query, ids, suggest=suggest, semantic=True)
-        updated = {key: checked.get((key, p.text)) or self._judge(query, key, p) for key, p in second}
-        if suggest:
-            return list(updated.values())
-        return [updated.get(m.evidence_id, m) for m in matches]
+        alternatives = len(ids) > 3 or any(len(self.passages.get(key, ())) > 1 for key in ids)
+        if self.ranker and not decided and alternatives:
+            second = self._rank(query, ids, suggest=suggest, semantic=True)
+            anchors.update(second)
+            updated = {key: checked.get((key, p.text)) or self._judge(query, key, p) for key, p in second}
+            matches = list(updated.values()) if suggest else [updated.get(m.evidence_id, m) for m in matches]
+        if self.windows and self.infer and not any(m.verdict == "contradicted" for m in matches):
+            # No new IDs, no pooling across documents and at most one extra
+            # inference per selected source. A hard contradiction always wins.
+            matches = [
+                contextual_match(query, anchors[m.evidence_id], m, self.windows[m.evidence_id], self.infer)
+                if m.evidence_id in self.windows else m for m in matches
+            ]
+        return matches
 
     def verify(self, claims: list[Claim]) -> dict:
         failures = []
+        context_matches = []
+        context_supported = 0
         counts = {"supported": 0, "contradicted": 0, "insufficient": 0}
         for index, claim in enumerate(claims):
             matches = self.match(claim)
@@ -224,6 +257,13 @@ class EvidenceIndex:
             support = next((item for item in matches if item.verdict == "supported"), None)
             if support and not conflict:
                 counts["supported"] += 1
+                if support.context_start is not None:
+                    context_supported += 1
+                    if len(context_matches) < 20:
+                        context_matches.append({
+                            "index": index, "line": claim.line, "evidence_id": support.evidence_id,
+                            "passages": [support.context_start, support.context_start + 1],
+                        })
                 continue
             best = conflict or (matches[0] if matches else None)
             verdict = "contradicted" if conflict else "insufficient"
@@ -236,5 +276,7 @@ class EvidenceIndex:
                     "reason": best.reason if best else ("missing_text" if claim.citations else "uncited"),
                 })
         return {"claims": len(claims), **counts, "failures": failures,
+                "context_enabled": self.use_context, "context_supported": context_supported,
+                "context_matches": context_matches,
                 "retrieval": "multilingual_e5" if self.ranker else "lexical",
                 "mode": "local_nli" if self.infer else "rules"}

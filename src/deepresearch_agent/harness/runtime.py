@@ -388,6 +388,7 @@ class HarnessRuntime:
                             "failures": verdict.failures,
                             "claim_support": {k: support[k] for k in (
                                 "claims", "supported", "contradicted", "insufficient", "mode", "retrieval",
+                                "context_enabled", "context_supported",
                             ) if k in support},
                             "recovery_action": recovery_action,
                             "attempt": attempt,

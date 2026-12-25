@@ -100,6 +100,7 @@ class EvidenceLedger:
         expanded = []
         for row in rows:
             text = row.summary
+            verified_excerpt = False
             item = available.get(row.evidence_id)
             if item and item.metadata.source_id == row.source_id and item.source_mode == row.source_mode:
                 try:
@@ -109,10 +110,11 @@ class EvidenceLedger:
                     expected = None
                 if hashlib.sha256(str(item.evidence).encode("utf-8")).hexdigest() == expected:
                     text = EvidenceLedger.verification_text(item.evidence)
+                    verified_excerpt = True
             expanded.append({
                 "run_id": row.run_id, "evidence_id": row.evidence_id,
                 "source_id": row.source_id, "source_mode": row.source_mode,
-                "metadata_json": row.metadata_json, "summary": text,
+                "metadata_json": row.metadata_json, "summary": text, "verified_excerpt": verified_excerpt,
             })
         return expanded
 

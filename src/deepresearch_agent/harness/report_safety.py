@@ -75,17 +75,19 @@ def citation_evidence_ids(items: Sequence[Any], *, limit: int = 5) -> list[str]:
     return [str(getattr(item, "result_id", "")) for item in selected[:limit] if getattr(item, "result_id", None)]
 
 
-def add_inline_citations(text: str, evidence: Mapping[str, str]) -> str:
+def add_inline_citations(text: str, evidence: Mapping[str, str], *, context_ids: set[str] | None = None) -> str:
     """Fill missing references from supporting passages. Keep explicit IDs for audit."""
-    from deepresearch_agent.config.settings import CLAIM_NLI_MODEL_DIR, CLAIM_RETRIEVAL_MODEL_DIR
+    from deepresearch_agent.config.settings import CLAIM_CONTEXT_ENABLED, CLAIM_NLI_MODEL_DIR, CLAIM_RETRIEVAL_MODEL_DIR
     from .local_nli import get_inference
     from .local_retrieval import get_encoder
 
     if not isinstance(evidence, Mapping) or not evidence:
         return text.strip()
     sources = {key: value for key, value in evidence.items() if CITATION.fullmatch(f"[{key}]")}
-    index = EvidenceIndex(sources, get_inference(CLAIM_NLI_MODEL_DIR),
-                          encoder=get_encoder(CLAIM_RETRIEVAL_MODEL_DIR))
+    index = EvidenceIndex(
+        sources, get_inference(CLAIM_NLI_MODEL_DIR), encoder=get_encoder(CLAIM_RETRIEVAL_MODEL_DIR),
+        use_context=CLAIM_CONTEXT_ENABLED, context_ids=context_ids,
+    )
     lines = text.splitlines()
     # Work backwards so each offset stays valid as citations are inserted.
     for claim in reversed(extract_claims(text)):
