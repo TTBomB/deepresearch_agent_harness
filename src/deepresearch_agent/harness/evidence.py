@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from typing import Iterable, Optional
 
 from deepresearch_agent.agents.multi_agent.core.retrieval_result import RetrievalResult
 from deepresearch_agent.harness.contracts import EvidenceData, SourceMode
+from deepresearch_agent.persistence.models import EvidenceModel
 from deepresearch_agent.persistence.repositories.trajectory import EvidenceRepository
 
 
@@ -28,7 +30,10 @@ class EvidenceLedger:
         for result in results:
             mode = SourceMode(result.source_mode)
             source_id = result.metadata.source_id
-            digest = result.metadata.content_hash or hashlib.sha256(str(result.evidence).encode("utf-8")).hexdigest()
+            # Providers may hash a whole page but return only a bounded excerpt.
+            # Bind the exact excerpt separately without changing stable evidence IDs.
+            excerpt_hash = hashlib.sha256(str(result.evidence).encode("utf-8")).hexdigest()
+            digest = result.metadata.content_hash or excerpt_hash
             evidence_id = "ev_" + hashlib.sha256(
                 f"{run_id}:{mode.value}:{source_id}:{digest}".encode("utf-8")
             ).hexdigest()[:24]
@@ -39,6 +44,7 @@ class EvidenceLedger:
                 "task_id": task_id,
                 "tool_call_id": tool_call_id,
                 "provider": provider,
+                "excerpt_sha256": excerpt_hash,
             })
             artifact_id = result.metadata.extra.get("artifact_id")
             data = EvidenceData(
@@ -50,7 +56,7 @@ class EvidenceLedger:
                 provider=provider,
                 source_id=source_id,
                 title=result.metadata.title,
-                summary=self._summary(result.evidence),
+                summary=self.summary(result.evidence),
                 content_hash=digest,
                 artifact_id=str(artifact_id) if artifact_id else None,
                 score=result.score,
@@ -82,7 +88,36 @@ class EvidenceLedger:
         return saved
 
     @staticmethod
-    def _summary(value: object, *, limit: int = 1200) -> str:
+    def verification_text(value: object) -> str:
+        """Keep the provider's line boundaries so numbers cannot cross paragraphs."""
+        text = str(value or "")[:12000]
+        return "\n".join(EvidenceLedger.summary(line, limit=12000) for line in text.splitlines())
+
+    @staticmethod
+    def verification_rows(rows: list[EvidenceModel], results: Iterable[RetrievalResult]) -> list[dict]:
+        """Expand only matching ledger rows. Never write excerpts back to the database."""
+        available = {item.result_id: item for item in results}
+        expanded = []
+        for row in rows:
+            text = row.summary
+            item = available.get(row.evidence_id)
+            if item and item.metadata.source_id == row.source_id and item.source_mode == row.source_mode:
+                try:
+                    extra = json.loads(row.metadata_json or "{}").get("extra") or {}
+                    expected = extra.get("excerpt_sha256") or row.content_hash
+                except (AttributeError, TypeError, ValueError):
+                    expected = None
+                if hashlib.sha256(str(item.evidence).encode("utf-8")).hexdigest() == expected:
+                    text = EvidenceLedger.verification_text(item.evidence)
+            expanded.append({
+                "run_id": row.run_id, "evidence_id": row.evidence_id,
+                "source_id": row.source_id, "source_mode": row.source_mode,
+                "metadata_json": row.metadata_json, "summary": text,
+            })
+        return expanded
+
+    @staticmethod
+    def summary(value: object, *, limit: int = 1200) -> str:
         """Produce a compact, readable evidence preview; raw content stays in artifacts."""
         text = str(value or "")
         text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)

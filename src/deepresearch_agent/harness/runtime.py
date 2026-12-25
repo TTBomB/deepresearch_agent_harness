@@ -340,8 +340,11 @@ class HarnessRuntime:
                     await self._transition(context, RunStatus.VERIFYING)
 
                 elif context.status is RunStatus.VERIFYING:
-                    evidence = await self.evidence_repository.list_for_run(run_id)
-                    verdict = await self.contracts.evaluate(
+                    evidence = self.evidence_ledger.verification_rows(
+                        await self.evidence_repository.list_for_run(run_id),
+                        (item for _, _, _, item in driver.evidence_results()),
+                    )
+                    verdict = await self._run_with_heartbeat(context, budget, self.contracts.evaluate(
                         run_id=run_id, source_mode=context.source_mode, report=context.report or "",
                         evidence=evidence, min_evidence=int(context.config_snapshot.get("min_evidence", 1)),
                         required_sections=list(context.config_snapshot.get("required_sections", [])),
@@ -351,7 +354,7 @@ class HarnessRuntime:
                             if hasattr(driver, "evidence_card_coverage")
                             else None
                         ),
-                    )
+                    ))
                     context.workflow_state = driver.snapshot()
                     context.workflow_state["verification_failures"] = verdict.failures
                     await self.checkpoints.save(context, "verifying")

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
+
+from .claims import CITATION, extract_claims
+from .grounding import EvidenceIndex
 
 _THINK = re.compile(r"<think\b[^>]*>.*?</think\s*>", re.I | re.S)
 _UNCLOSED_THINK = re.compile(r"<think\b[^>]*>.*$", re.I | re.S)
@@ -13,7 +16,6 @@ _FORBIDDEN = re.compile(
     r"created_from_runs|verification_failures|#\s*系统契约|#\s*当前任务",
     re.I,
 )
-_CITATION = re.compile(r"\[(ev_[A-Za-z0-9_-]+)\]")
 
 
 def sanitize_report(text: str | None) -> str:
@@ -73,31 +75,29 @@ def citation_evidence_ids(items: Sequence[Any], *, limit: int = 5) -> list[str]:
     return [str(getattr(item, "result_id", "")) for item in selected[:limit] if getattr(item, "result_id", None)]
 
 
-def add_inline_citations(text: str, evidence_ids: Sequence[str]) -> str:
-    """Attach stable evidence IDs to substantive paragraphs or bullet claims."""
-    ids = [item for item in evidence_ids if item.startswith("ev_")]
-    if not ids:
+def add_inline_citations(text: str, evidence: Mapping[str, str]) -> str:
+    """Fill missing references from supporting passages. Keep explicit IDs for audit."""
+    from deepresearch_agent.config.settings import CLAIM_NLI_MODEL_DIR
+    from .local_nli import get_inference
+
+    if not isinstance(evidence, Mapping) or not evidence:
         return text.strip()
-    result: list[str] = []
-    claim_index = 0
-    excluded_section = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("#"):
-            excluded_section = bool(re.search(r"局限|方法|证据引用|参考来源|references?", stripped, re.I))
-        is_claim = (
-            len(stripped) >= 12
-            and not stripped.startswith("#")
-            and not stripped.startswith(("```", "|"))
-            and not excluded_section
-            and not re.search(r"局限|证据引用|参考来源", stripped, re.I)
-        )
-        if is_claim and not _CITATION.search(stripped):
-            selected = ids[:2] if claim_index == 0 else [ids[claim_index % len(ids)]]
-            line = f"{line.rstrip()} {' '.join(f'[{item}]' for item in selected)}"
-            claim_index += 1
-        result.append(line)
-    return "\n".join(result).strip()
+    sources = {key: value for key, value in evidence.items() if CITATION.fullmatch(f"[{key}]")}
+    index = EvidenceIndex(sources, get_inference(CLAIM_NLI_MODEL_DIR))
+    lines = text.splitlines()
+    # Work backwards so each offset stays valid as citations are inserted.
+    for claim in reversed(extract_claims(text)):
+        if claim.citations:
+            continue
+        matches = index.match(claim, suggest=True)
+        if any(item.verdict == "contradicted" for item in matches):
+            continue
+        chosen = [item.evidence_id for item in matches if item.verdict == "supported"][:2]
+        if chosen:
+            refs = " ".join(f"[{key}]" for key in chosen)
+            line = lines[claim.line - 1]
+            lines[claim.line - 1] = f"{line[:claim.end]} {refs}{line[claim.end:]}"
+    return "\n".join(lines).strip()
 
 
 __all__ = ["add_inline_citations", "citation_evidence_ids", "has_internal_material", "rank_evidence", "sanitize_report"]

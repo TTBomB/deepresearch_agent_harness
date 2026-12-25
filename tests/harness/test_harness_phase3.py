@@ -56,6 +56,28 @@ async def create_run(
 SAMPLE_FINDING = "两项离线模拟检索各自返回了一条有价值的实验数据。"
 
 
+async def test_verification_expands_only_the_recorded_excerpt(database):
+    repository = EvidenceRepository(database)
+    _, run = await create_run(database)
+    item = RetrievalResult(
+        result_id="raw", granularity="Chunk", evidence="原文开头。" * 260 + SAMPLE_FINDING,
+        metadata=RetrievalMetadata(source_id="doc", source_type="chunk", content_hash="d" * 64),
+        source="local_search", source_mode="graphrag", score=0.95,
+    )
+    await EvidenceLedger(repository).record_results(
+        run_id=run.run_id, task_id=None, tool_call_id=None, provider="local_search", results=[item],
+    )
+    rows = await repository.list_for_run(run.run_id)
+    assert SAMPLE_FINDING not in rows[0].summary
+    expanded = EvidenceLedger.verification_rows(rows, [item])
+    assert SAMPLE_FINDING in expanded[0]["summary"]
+    assert SAMPLE_FINDING not in rows[0].summary
+    assert EvidenceLedger.verification_rows([], [item]) == []
+    item.evidence += "篡改后的补充。"
+    assert EvidenceLedger.verification_rows(rows, [item])[0]["summary"] == rows[0].summary
+    assert EvidenceLedger.verification_rows(rows, [])[0]["summary"] == rows[0].summary
+
+
 class FakeDriver:
     execute_calls = 0
     plan_calls = 0

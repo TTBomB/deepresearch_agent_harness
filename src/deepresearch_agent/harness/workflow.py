@@ -30,7 +30,14 @@ from deepresearch_agent.config.settings import (
 from deepresearch_agent.evolution.skill_compiler import compile_runtime_policy, policy_prompt
 
 from .run_context import RunContext
-from .report_safety import add_inline_citations, citation_evidence_ids, has_internal_material, rank_evidence, sanitize_report
+from .evidence import EvidenceLedger
+from .report_safety import add_inline_citations, has_internal_material, rank_evidence, sanitize_report
+
+
+async def _cite_report(text: str, results: list[RetrievalResult]) -> str:
+    # Use precisely the text available to the verifier, in authority order for ties.
+    sources = {item.result_id: EvidenceLedger.verification_text(item.evidence) for item in rank_evidence(results)}
+    return await asyncio.to_thread(add_inline_citations, sanitize_report(text), sources)
 
 
 class WorkflowDriver(Protocol):
@@ -237,9 +244,9 @@ class PlanExecuteReportDriver:
                 self.state,
                 report_type=report_type,
             )
-        self.report_result.final_report = sanitize_report(self.report_result.final_report)
-        evidence_ids = citation_evidence_ids([result for _, _, _, result in self.evidence_results()])
-        self.report_result.final_report = add_inline_citations(self.report_result.final_report, evidence_ids)
+        self.report_result.final_report = await _cite_report(
+            self.report_result.final_report, [result for _, _, _, result in self.evidence_results()],
+        )
         self.state.response = self.report_result.final_report
         return self.report_result.final_report
 
@@ -713,7 +720,7 @@ class DeepResearchDriver:
             self._repair_pending = False
             return self._report
         ranked = rank_evidence(self.results)
-        body = add_inline_citations(sanitize_report(self.answer), citation_evidence_ids(ranked))
+        body = await _cite_report(self.answer or "", ranked)
         limitation = "\n\n## 局限\n\n当前证据来源数量有限，结论应结合更多独立来源复核。" if len({item.metadata.source_id for item in ranked}) < 2 else ""
         self._report = f"# 深度研究报告\n\n{body}{limitation}".strip()
         return self._report

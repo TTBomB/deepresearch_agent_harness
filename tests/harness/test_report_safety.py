@@ -22,14 +22,34 @@ def test_sanitize_report_removes_reasoning_and_internal_contract() -> None:
 
 
 def test_inline_citations_cover_first_claim_with_two_sources() -> None:
-    report = add_inline_citations("# 报告\n\n这是一个需要证据支持的完整结论。", ["ev_a", "ev_b"])
+    statement = "这是一个需要证据支持的完整结论。"
+    report = add_inline_citations("# 报告\n\n" + statement, {"ev_a": statement, "ev_b": statement})
     assert "[ev_a] [ev_b]" in report
 
 
 def test_inline_citations_do_not_decorate_limitation_section() -> None:
-    report = add_inline_citations("# 报告\n\n这是一个需要证据支持的完整结论。\n\n## 局限\n\n当前材料有限，不能覆盖全部细节。", ["ev_a"])
+    report = add_inline_citations(
+        "# 报告\n\n这是一个需要证据支持的完整结论。\n\n## 局限\n\n当前材料有限，不能覆盖全部细节。",
+        {"ev_a": "这是一个需要证据支持的完整结论。当前材料有限，不能覆盖全部细节。"},
+    )
     assert "完整结论。 [ev_a]" in report
     assert "覆盖全部细节。 [ev_a]" not in report
+
+
+def test_missing_citations_require_support_and_explicit_ids_are_preserved():
+    sources = {"ev_1": "利润增加9%。", "ev_2": "营收增长8%。"}
+    draft = "营收增长8%，利润增加9%。本季度新增办事处5家。"
+    cited = add_inline_citations(draft, sources)
+    assert cited == "营收增长8% [ev_2]，利润增加9%。 [ev_1]本季度新增办事处5家。"
+    assert add_inline_citations(cited, sources) == cited
+    assert add_inline_citations("营收增长8% [ev_1]", sources) == "营收增长8% [ev_1]"
+    assert add_inline_citations(draft, ["ev_1", "ev_2"]) == draft
+    assert add_inline_citations("利润下降9%。", sources) == "利润下降9%。"
+
+
+def test_do_not_automatically_pick_a_side_when_sources_disagree():
+    sources = {"ev_1": "营收下降8%。", "ev_2": "营收增长8%。"}
+    assert add_inline_citations("营收增长8%。", sources) == "营收增长8%。"
 
 
 def test_citations_stay_with_strongest_authority_tier() -> None:

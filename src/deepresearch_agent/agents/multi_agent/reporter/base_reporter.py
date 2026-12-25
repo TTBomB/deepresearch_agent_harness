@@ -60,7 +60,7 @@ from deepresearch_agent.config.settings import (
     REPORT_MAX_SECTIONS,
     REPORT_SECTION_EVIDENCE_BUDGET,
 )
-from deepresearch_agent.harness.report_safety import add_inline_citations, has_internal_material
+from deepresearch_agent.harness.report_safety import has_internal_material
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -491,7 +491,8 @@ class BaseReporter:
                     fallback_evidence_ids=list(prompt_map),
                 )
                 content = self._sanitize_section_text(section.title, draft.content)
-                content = add_inline_citations(content, assigned_ids)
+                # Only the final report has the ledger text needed for matching.
+                # Section routing alone cannot establish that a source supports a claim.
             section_contents.append(
                 SectionContent(
                     section_id=section.section_id,
