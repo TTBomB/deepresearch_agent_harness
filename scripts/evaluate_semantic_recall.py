@@ -17,12 +17,16 @@ from deepresearch_agent.harness.local_nli import get_inference
 from deepresearch_agent.harness.local_retrieval import get_encoder
 
 
-def evaluate(cases: list[dict], model_dir: str | None = None, retrieval_dir: str | None = None) -> dict:
+def evaluate(cases: list[dict], model_dir: str | None = None, retrieval_dir: str | None = None,
+             *, use_context: bool = False) -> dict:
     # All queries compete against the same pool. No source ID is given to the matcher.
     sources = {"ev_" + case["id"]: case["source"] for case in cases}
     if not cases or len(cases) != len(sources):
         raise ValueError("Expected nonempty cases with unique source IDs")
-    index = EvidenceIndex(sources, get_inference(model_dir), encoder=get_encoder(retrieval_dir))
+    if use_context and not model_dir:
+        raise ValueError("Pass --model-dir to run context verification")
+    index = EvidenceIndex(sources, get_inference(model_dir), encoder=get_encoder(retrieval_dir),
+                          use_context=use_context)
     stats = Counter(positives=0, negatives=0, retrieved_at_3=0, accepted_correct=0,
                     reverified_correct=0, wrong_citations=0, false_accepts=0)
     groups = {}
@@ -61,9 +65,11 @@ def main() -> None:
     parser.add_argument("--cases", type=Path, default=ROOT / "evals/system/semantic_recall.jsonl")
     parser.add_argument("--model-dir", help="Verified local NLI directory")
     parser.add_argument("--retrieval-dir", help="Verified local multilingual E5 directory")
+    parser.add_argument("--context", action="store_true", help="Verify eligible adjacent evidence pairs")
     args = parser.parse_args()
     cases = [json.loads(line) for line in args.cases.read_text(encoding="utf-8").splitlines() if line.strip()]
-    print(json.dumps(evaluate(cases, args.model_dir, args.retrieval_dir), ensure_ascii=False, indent=2))
+    print(json.dumps(evaluate(cases, args.model_dir, args.retrieval_dir, use_context=args.context),
+                     ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

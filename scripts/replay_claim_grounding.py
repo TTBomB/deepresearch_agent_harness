@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from deepresearch_agent.agents.multi_agent.core.retrieval_result import RetrievalResult
-from deepresearch_agent.config.settings import CLAIM_NLI_MODEL_DIR, CLAIM_RETRIEVAL_MODEL_DIR
+from deepresearch_agent.config.settings import CLAIM_CONTEXT_ENABLED, CLAIM_NLI_MODEL_DIR, CLAIM_RETRIEVAL_MODEL_DIR
 from deepresearch_agent.harness.claims import CITATION
 from deepresearch_agent.harness.contracts import SourceMode
 from deepresearch_agent.harness.evidence import EvidenceLedger
@@ -29,6 +29,7 @@ def replay(database: Path, mode: str) -> dict:
     infer = get_inference(CLAIM_NLI_MODEL_DIR)
     encoder = get_encoder(CLAIM_RETRIEVAL_MODEL_DIR)
     stats = dict(mode=mode, verifier="local_nli" if infer else "rules", reports=0, evidence=0,
+                 context_enabled=bool(CLAIM_CONTEXT_ENABLED and infer), context_supported=0,
                  retrieval="multilingual_e5" if encoder else "lexical",
                  expanded=0, claims=0, supported=0, contradicted=0, insufficient=0,
                  any_supported=0, all_supported=0, invalid_snapshots=0)
@@ -61,13 +62,16 @@ def replay(database: Path, mode: str) -> dict:
             stats["expanded"] += sum(len(item["summary"]) > len(row.summary) for row, item in zip(rows, evidence))
             if mode != "existing":
                 draft = re.sub(r" *" + CITATION.pattern, "", report)
-                report = add_inline_citations(draft, {item["evidence_id"]: item["summary"] for item in evidence})
+                report = add_inline_citations(
+                    draft, {item["evidence_id"]: item["summary"] for item in evidence},
+                    context_ids={item["evidence_id"] for item in evidence if item["verified_excerpt"]},
+                )
             verifier = DeterministicVerifiers(run_id=run_id, source_mode=source, report=report, evidence=evidence)
-            check = verifier.claim_support(infer, encoder=encoder)
+            check = verifier.claim_support(infer, encoder=encoder, use_context=CLAIM_CONTEXT_ENABLED)
             actual = check.observed["actual"]
             stats["any_supported"] += int(actual["supported"] > 0)
             stats["all_supported"] += int(check.passed)
-            for key in ("claims", "supported", "contradicted", "insufficient"):
+            for key in ("claims", "supported", "contradicted", "insufficient", "context_supported"):
                 stats[key] += actual[key]
     return stats
 
