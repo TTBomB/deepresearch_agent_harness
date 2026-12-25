@@ -23,7 +23,7 @@ class ApiFakeDriver:
         self.executed = bool(context.workflow_state.get("executed"))
         self.results = [
             RetrievalResult(
-                result_id=f"raw-api-{index}", granularity="Chunk", evidence=f"API integrated evidence {index}",
+                result_id=f"raw-api-{index}", granularity="Chunk", evidence=f"集成测试 {index}。API 支持查询研究报告。",
                 metadata=RetrievalMetadata(source_id=f"doc-api-{index}", source_type="chunk", content_hash=character * 64),
                 source="local_search", source_mode="graphrag", score=0.95,
             )
@@ -40,7 +40,7 @@ class ApiFakeDriver:
         self.executed = True
 
     async def report(self):
-        self._report = f"# 研究报告\n\nAPI 主链结论已有证据支持 [{self.results[0].result_id}] [{self.results[1].result_id}]\n\n## 方法\n\n持久 Harness。"
+        self._report = f"# 研究报告\n\nAPI 支持查询研究报告。 [{self.results[0].result_id}] [{self.results[1].result_id}]\n\n## 方法\n\n持久 Harness。"
         return self._report
 
     async def repair_report(self, failures):

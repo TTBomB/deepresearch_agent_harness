@@ -4,10 +4,10 @@ import json
 import re
 from typing import Any
 
+from deepresearch_agent.harness.claims import CITATION as _CITATION, extract_claims
 from deepresearch_agent.harness.contracts import ContractCheckData, SourceMode
+from deepresearch_agent.harness.grounding import EvidenceIndex, Inference
 from deepresearch_agent.harness.report_safety import has_internal_material
-
-_CITATION = re.compile(r"\[\^?(ev_[A-Za-z0-9_-]+)\]")
 
 
 class DeterministicVerifiers:
@@ -18,7 +18,11 @@ class DeterministicVerifiers:
         self.source_mode = source_mode
         self.report = report or ""
         self.evidence = evidence
-        self._by_id = {str(self._get(item, "evidence_id", "")): item for item in evidence}
+        self.claims = extract_claims(self.report)
+        self._by_id = {
+            str(self._get(item, "evidence_id", "")): item for item in evidence
+            if self._get(item, "run_id", run_id) == run_id
+        }
 
     @staticmethod
     def _get(item: Any, key: str, default: Any = None) -> Any:
@@ -46,8 +50,7 @@ class DeterministicVerifiers:
     def citation_integrity(self) -> ContractCheckData:
         citations = _CITATION.findall(self.report)
         missing = sorted({citation for citation in citations if citation not in self._by_id})
-        claim_lines = self._claim_lines()
-        uncited = [line[:160] for line in claim_lines if not _CITATION.search(line)]
+        uncited = [claim.text[:160] for claim in self.claims if not claim.citations]
         passed = bool(citations) and not missing and not uncited
         return self._check("citation_integrity", passed, expected="每条实质性主张就近引用当前 Run 证据", observed={"citations": citations, "missing": missing, "uncited_claims": uncited}, explanation="解析稳定 evidence_id 并检查主张附近引用")
 
@@ -57,11 +60,20 @@ class DeterministicVerifiers:
         passed = bool(headings) and not missing and not has_internal_material(self.report)
         return self._check("required_section", passed, expected=required_sections or "至少一个非空 Markdown 标题", observed={"headings": headings, "missing": missing}, explanation="报告必需章节存在且非空")
 
-    def claim_support(self) -> ContractCheckData:
-        claims = self._claim_lines()
-        supported = [line for line in claims if any(citation in self._by_id for citation in _CITATION.findall(line))]
-        passed = bool(claims) and len(supported) == len(claims)
-        return self._check("claim_support", passed, expected="每条实质性主张都有当前 Run 证据", observed={"claims": len(claims), "supported": len(supported)}, explanation="以逐段就近引用作为确定性支持下限")
+    def claim_support(self, infer: Inference | None = None) -> ContractCheckData:
+        sources = {key: str(self._get(item, "summary") or "") for key, item in self._by_id.items()}
+        result = EvidenceIndex(sources, infer).verify(self.claims)
+        check = self._check(
+            "claim_support", bool(self.claims) and result["supported"] == len(self.claims),
+            expected="逐条核对主张与所引证据，存在明确冲突或证据不足时不通过",
+            observed=result, explanation=(
+                f"共 {len(self.claims)} 条主张，支持 {result['supported']} 条，"
+                f"冲突 {result['contradicted']} 条，证据不足 {result['insufficient']} 条"
+            ),
+        )
+        check.verifier = "claim_" + result["mode"]
+        check.verifier_version = "2.0"
+        return check
 
     def report_consistency(self, consistency_passed: bool | None) -> ContractCheckData:
         passed = consistency_passed is True and bool(self.report.strip()) and not has_internal_material(self.report)
@@ -125,18 +137,3 @@ class DeterministicVerifiers:
             },
             explanation="全量 Evidence Card 保存在结构化证据台账中；正文只需引用支撑结论的证据",
         )
-
-    def _claim_lines(self) -> list[str]:
-        claims: list[str] = []
-        excluded_section = False
-        for raw in self.report.splitlines():
-            line = raw.strip()
-            if line.startswith("#"):
-                excluded_section = bool(re.search(r"局限|限制|方法|证据引用|参考来源", line, re.I))
-                continue
-            if excluded_section or len(line) < 12 or line.startswith(("```", "|")):
-                continue
-            if re.search(r"局限|证据引用|参考来源|基于证据[。.]?$", line, re.I):
-                continue
-            claims.append(line)
-        return claims

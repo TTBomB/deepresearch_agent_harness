@@ -1,7 +1,9 @@
 """Content checks must not pass merely because two valid IDs were attached."""
 import pytest
 
+from deepresearch_agent.harness.claims import extract_claims
 from deepresearch_agent.harness.contracts import ContractEvaluator
+from deepresearch_agent.harness.grounding import EvidenceIndex
 
 
 def source(key, text):
@@ -41,3 +43,47 @@ async def test_a_second_claim_cannot_borrow_support_from_the_first():
         "公司营业收入同比增长8%。", "公司净利润同比增长30%。",
     )
     assert "claim_support" in verdict.failures
+
+
+def test_boundaries_preserve_values_dates_footnotes_and_table_cells():
+    claims = extract_claims(
+        "# 摘要\n1. 2025年，营收增长8.5% [^ev_12]，利润减少1,000万元。 [ev_23]\n"
+        "| 项目 | 数量 |\n|---|---|\n| 员工 | 18人 [ev_34] |\n"
+        "~~~\n不应核验 [ev_code]\n~~~\n## 局限\n材料仅涵盖两年。\n"
+    )
+    assert [(c.text, c.citations, c.line) for c in claims] == [
+        ("2025年，营收增长8.5%", ("ev_12",), 2),
+        ("利润减少1,000万元", ("ev_23",), 2),
+        ("员工 18人", ("ev_34",), 5),
+    ]
+    assert len(extract_claims("营收增长8%，达到预期。 [ev_23]")) == 1
+
+
+def test_do_not_treat_one_supporting_source_as_settling_a_conflict():
+    result = EvidenceIndex({"ev_a": "营收增长8%。", "ev_b": "营收下滑8%。"}).verify(
+        extract_claims("营收增长8%。 [ev_a] [ev_b]")
+    )
+    assert result["contradicted"] == 1 and result["supported"] == 0
+    assert result["failures"][0]["evidence_id"] == "ev_b"
+
+
+@pytest.mark.parametrize(("claim", "source_text", "reason"), [
+    ("营收增长18%", "营收增长8%。另有18%的员工出差。", "value_mismatch"),
+    ("销量增长8个百分点", "销量增长8%", "missing_value_or_unit"),
+    ("The service supports offline export", "The service does not support offline export", "negation_mismatch"),
+    ("增长8%", "下降8%", "opposite_direction"),
+])
+def test_hard_conflicts_override_an_overconfident_model(claim, source_text, reason):
+    index = EvidenceIndex({"ev_a": source_text}, lambda *_: ("entailment", 1.0))
+    result = index.verify(extract_claims(claim + " [ev_a]"))
+    assert result["supported"] == 0
+    assert result["failures"][0]["reason"] == reason
+
+
+async def test_do_not_borrow_text_from_another_run():
+    other = {**source("b", "该功能已于上周上线。"), "run_id": "other"}
+    verdict = await ContractEvaluator().evaluate(
+        run_id="run_test", source_mode="web", report="# 本周总结\n该功能已于上周上线。 [ev_b]",
+        evidence=[other], consistency_passed=True,
+    )
+    assert {"citation_integrity", "claim_support"} <= set(verdict.failures)

@@ -53,6 +53,9 @@ async def create_run(
     return message, run
 
 
+SAMPLE_FINDING = "两项离线模拟检索各自返回了一条有价值的实验数据。"
+
+
 class FakeDriver:
     execute_calls = 0
     plan_calls = 0
@@ -71,7 +74,7 @@ class FakeDriver:
         self.tool_name = "tavily_search" if self.mode == "web" else "local_search"
         self.results = [
             RetrievalResult(
-                result_id=item_id, granularity="Chunk", evidence=f"evidence-{index}",
+                result_id=item_id, granularity="Chunk", evidence=f"检索日志 {index}。{SAMPLE_FINDING}",
                 metadata=RetrievalMetadata(
                     source_id=(f"https://example.com/source-{index}" if self.mode == "web" else f"doc-{index}"),
                     source_type=("webpage" if self.mode == "web" else "chunk"),
@@ -99,7 +102,7 @@ class FakeDriver:
     async def report(self):
         type(self).report_calls += 1
         dangling = " [ev_missing]" if self.dangling and not self.repaired else ""
-        self._report = f"# 研究报告\n\n结论内容已有充分说明 [{self.results[0].result_id}]{dangling}\n\n## 方法\n\n基于证据。\n\n## 局限\n\n当前报告仅直接引用一个来源。"
+        self._report = f"# 研究报告\n\n{SAMPLE_FINDING} [{self.results[0].result_id}]{dangling}\n\n## 方法\n\n基于证据。\n\n## 局限\n\n当前报告仅直接引用一个来源。"
         return self._report
 
     async def repair_report(self, failures):
@@ -606,7 +609,7 @@ async def check_recovered_ledger(database, tmp_path, limit, cut):
                 provider.stats["requests"] += 1
                 tool.provider_calls.append({"tool_call_id": call_id, "query": f"query-{index}", "results": [item]})
                 tool.provider_results.append(item)
-            yield {"answer": "两项离线模拟检索各自返回了一条有价值的实验数据。"}
+            yield {"answer": SAMPLE_FINDING}
 
         tool.thinking_stream = stream
         agent = SimpleNamespace(research_tool=tool, retrieval_provider=provider)
@@ -673,7 +676,7 @@ async def test_empty_search_replans_once_and_preserves_cache_usage(database, tmp
             calls.append(call_id)
             inner.provider_calls.append({"tool_call_id": call_id, "query": query, "results": results})
             inner.provider_results.extend(results)
-            yield {"answer": "第二轮模拟检索找到两条可用于报告的证据。"}
+            yield {"answer": SAMPLE_FINDING}
 
         tool = SimpleNamespace(thinking_stream=stream, deep_research=inner)
         return DeepResearchDriver(context, SimpleNamespace(retrieval_provider=provider, research_tool=tool), events)
@@ -825,7 +828,7 @@ async def test_interrupted_stage_resumes_after_latest_safe_checkpoint(
             results=prepared.results,
         )
         context.workflow_state = prepared.snapshot()
-        context.report = f"# 研究报告\n\n恢复后的结论已有证据支持 [{prepared.results[0].result_id}] [{prepared.results[1].result_id}]\n\n## 方法\n\n基于证据。"
+        context.report = f"# 研究报告\n\n{SAMPLE_FINDING} [{prepared.results[0].result_id}] [{prepared.results[1].result_id}]\n\n## 方法\n\n基于证据。"
         context.workflow_state["report"] = context.report
     await CheckpointManager(CheckpointRepository(database)).save(context, checkpoint_status.value)
     await RunRepository(database).update_status(run.run_id, status="interrupted", current_stage="interrupted")
