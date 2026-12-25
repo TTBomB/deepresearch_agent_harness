@@ -19,6 +19,7 @@
 
 | 文档 | 改动 | 验证 |
 |---|---|---|
+| [MEMORY_LEARNING.md](MEMORY_LEARNING.md) | 来源精确匹配、完整记忆和技能版本保护 | 9 个故障用例均修复，另测并发重试和晋级前复查 |
 | [PARALLEL_EXECUTION.md](PARALLEL_EXECUTION.md) | 并发上限、派发预算、用量归属和状态合并 | 四项回归由失败转为通过 |
 | [COST_MONITORING.md](COST_MONITORING.md) | 按模型保存 Token 与估算费用，区分总计和小计 | 重复恢复、流式响应、缺失单价和前端构建 |
 | [CLAIM_VERIFICATION.md](CLAIM_VERIFICATION.md) | 逐条核对引用、可选本地推断、修正与重新检索 | 32 条中英文开发样例，另有 18 份旧报告的只读回放 |
