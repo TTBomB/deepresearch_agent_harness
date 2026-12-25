@@ -5,7 +5,9 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
+
+from deepresearch_agent.models.costs import estimate_llm_cost
 
 
 class BudgetExceeded(RuntimeError):
@@ -35,6 +37,7 @@ class BudgetUsage(BaseModel):
     replans: int = 0
     task_retries: int = 0
     llm_tokens: int = 0
+    llm_by_model: dict[str, dict[str, int]] = Field(default_factory=dict)
     elapsed_seconds: float = 0.0
     # 前缀缓存观测（由 PrefixCacheTracker 在 Run 结束时回填）
     prefix_cache_requests: int = 0
@@ -43,6 +46,11 @@ class BudgetUsage(BaseModel):
     # provider 级可观测性（真实检索请求数 / 命中磁盘缓存数，由 driver 上报）
     provider_requests: int = 0
     provider_cache_hits: int = 0
+
+    @computed_field
+    @property
+    def cost_estimate(self) -> dict:
+        return estimate_llm_cost(self.llm_by_model, total_tokens=self.llm_tokens)
 
 
 class BudgetManager:
@@ -131,6 +139,16 @@ def merge_usage(base: BudgetUsage, persisted: dict[str, Any] | None) -> BudgetUs
     merged = base.model_copy(deep=True)
     for field, value in persisted.items():
         if field not in BudgetUsage.model_fields:
+            continue
+        if field == "llm_by_model":
+            if isinstance(value, dict):
+                for model, counters in value.items():
+                    if not isinstance(model, str) or not isinstance(counters, dict):
+                        continue
+                    dest = merged.llm_by_model.setdefault(model, {})
+                    for key, count in counters.items():
+                        if type(count) is int and count >= 0:
+                            dest[key] = max(dest.get(key, 0), count)
             continue
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             continue

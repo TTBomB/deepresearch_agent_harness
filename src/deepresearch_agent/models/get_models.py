@@ -2,7 +2,6 @@ from langchain_openai import OpenAIEmbeddings
 from langchain_openai import ChatOpenAI
 from langchain.callbacks.streaming_aiter import AsyncIteratorCallbackHandler
 from langchain.callbacks.manager import AsyncCallbackManager
-from langchain_core.messages import AIMessageChunk
 
 
 import os
@@ -44,9 +43,11 @@ class PrefixAwareChatOpenAI(ChatOpenAI):
     """
 
     def _record_usage(self, response) -> None:
-        usage = extract_usage(response)
-        if usage is not None:
-            tracker.record(model=self.model_name or "", usage=usage)
+        try:
+            usage = extract_usage(response)
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            usage = None
+        tracker.record(model=self.model_name or "", usage=usage or {"unmetered_requests": 1})
 
     def invoke(self, *args, **kwargs):
         if is_current_run_cancelled():
@@ -62,19 +63,29 @@ class PrefixAwareChatOpenAI(ChatOpenAI):
         self._record_usage(response)
         return response
 
+    def stream(self, *args, **kwargs):
+        if is_current_run_cancelled():
+            raise RunCancelled("Run 已请求取消")
+        usage_chunk = None
+        for chunk in super().stream(*args, **kwargs):
+            if is_current_run_cancelled():
+                raise RunCancelled("Run 已请求取消")
+            if getattr(chunk, "usage_metadata", None) or (getattr(chunk, "response_metadata", None) or {}).get("token_usage"):
+                usage_chunk = chunk
+            yield chunk
+        self._record_usage(usage_chunk)
+
     async def astream(self, *args, **kwargs):
         if is_current_run_cancelled():
             raise RunCancelled("Run 已请求取消")
-        last_chunk = None
+        usage_chunk = None
         async for chunk in super().astream(*args, **kwargs):
             if is_current_run_cancelled():
                 raise RunCancelled("Run 已请求取消")
-            if isinstance(chunk, AIMessageChunk):
-                last_chunk = chunk
+            if getattr(chunk, "usage_metadata", None) or (getattr(chunk, "response_metadata", None) or {}).get("token_usage"):
+                usage_chunk = chunk
             yield chunk
-        # 流式响应的 usage 挂在最后一个 chunk 上（langchain-openai 会聚合）
-        if last_chunk is not None:
-            self._record_usage(last_chunk)
+        self._record_usage(usage_chunk)
 
 
 def get_llm_model(*, model=None, temperature=None, max_tokens=None):
@@ -85,6 +96,7 @@ def get_llm_model(*, model=None, temperature=None, max_tokens=None):
         config["temperature"] = temperature
     if max_tokens is not None:
         config["max_tokens"] = max_tokens
+    config.setdefault("stream_usage", True)
     return PrefixAwareChatOpenAI(**config)
 
 def get_stream_llm_model():
@@ -93,7 +105,7 @@ def get_stream_llm_model():
     manager = AsyncCallbackManager(handlers=[callback_handler])
 
     config = {k: v for k, v in OPENAI_LLM_CONFIG.items() if v is not None and v != ""}
-    config.update({"streaming": True, "callbacks": manager})
+    config.update({"streaming": True, "stream_usage": True, "callbacks": manager})
     return PrefixAwareChatOpenAI(**config)
 
 def count_tokens(text):

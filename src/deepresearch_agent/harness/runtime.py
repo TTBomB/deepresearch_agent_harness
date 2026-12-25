@@ -98,9 +98,12 @@ class HarnessRuntime:
         if not snapshot:
             return
         totals = snapshot.get("totals") or {}
-        context.budget_usage.prefix_cache_requests = int(totals.get("requests", 0))
-        context.budget_usage.prefix_cache_hit_tokens = int(totals.get("hit_tokens", 0))
-        context.budget_usage.prefix_cache_miss_tokens = int(totals.get("miss_tokens", 0))
+        usage = context.budget_usage
+        usage.prefix_cache_requests = max(usage.prefix_cache_requests, int(totals.get("requests", 0)))
+        usage.prefix_cache_hit_tokens = max(usage.prefix_cache_hit_tokens, int(totals.get("hit_tokens", 0)))
+        usage.prefix_cache_miss_tokens = max(usage.prefix_cache_miss_tokens, int(totals.get("miss_tokens", 0)))
+        if snapshot.get("per_model"):
+            usage.llm_by_model = snapshot["per_model"]
         reported_tokens = int(totals.get("input_tokens", 0)) + int(totals.get("output_tokens", 0))
         context.budget_usage.llm_tokens = max(context.budget_usage.llm_tokens, reported_tokens)
 
@@ -113,6 +116,8 @@ class HarnessRuntime:
         set_current_run(run_id)
         try:
             context = await self._load_context(run_id)
+            if hasattr(self.prefix_tracker, "restore_run"):
+                self.prefix_tracker.restore_run(run_id, context.budget_usage.llm_by_model)
             if context.status in {RunStatus.INTERRUPTED, RunStatus.PAUSED}:
                 resume_target = context.resume_from_status or RunStatus.QUEUED
                 context.resume_from_status = None

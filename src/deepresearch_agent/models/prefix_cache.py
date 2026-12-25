@@ -55,6 +55,7 @@ class _ModelStats:
     hit_tokens: int = 0
     miss_tokens: int = 0
     output_tokens: int = 0
+    unmetered_requests: int = 0
 
 
 def _stats_to_dict(stats: _ModelStats) -> dict[str, int]:
@@ -64,6 +65,7 @@ def _stats_to_dict(stats: _ModelStats) -> dict[str, int]:
         "hit_tokens": stats.hit_tokens,
         "miss_tokens": stats.miss_tokens,
         "output_tokens": stats.output_tokens,
+        "unmetered_requests": stats.unmetered_requests,
     }
 
 
@@ -76,13 +78,18 @@ def extract_usage(response: Any) -> dict[str, int] | None:
     usage_metadata = getattr(response, "usage_metadata", None) or {}
     raw = (getattr(response, "response_metadata", None) or {}).get("token_usage") or {}
 
-    input_tokens = usage_metadata.get("input_tokens") or raw.get("prompt_tokens")
-    if not input_tokens:
+    input_tokens = usage_metadata.get("input_tokens")
+    if input_tokens is None:
+        input_tokens = raw.get("prompt_tokens")
+    if input_tokens is None:
         return None
+    input_tokens = max(0, int(input_tokens))
 
     details = usage_metadata.get("input_token_details") or {}
-    # langchain-openai: input_token_details.cached（OpenAI 官方）
+    # Some LangChain versions normalize this to cache_read.
     hit = details.get("cached")
+    if hit is None:
+        hit = details.get("cache_read")
     if hit is None:
         # DeepSeek: usage.prompt_cache_hit_tokens
         hit = raw.get("prompt_cache_hit_tokens")
@@ -98,10 +105,10 @@ def extract_usage(response: Any) -> dict[str, int] | None:
             hit = 0
             miss = int(input_tokens)
         else:
-            miss = int(miss)
+            miss = min(input_tokens, max(0, int(miss)))
             hit = max(0, input_tokens - miss)
     else:
-        hit = int(hit)
+        hit = min(input_tokens, max(0, int(hit)))
         miss = max(0, input_tokens - hit)
 
     return {
@@ -109,7 +116,7 @@ def extract_usage(response: Any) -> dict[str, int] | None:
         "input_tokens": int(input_tokens),
         "hit_tokens": hit,
         "miss_tokens": miss,
-        "output_tokens": int(usage_metadata.get("output_tokens") or raw.get("completion_tokens") or 0),
+        "output_tokens": max(0, int(usage_metadata.get("output_tokens") or raw.get("completion_tokens") or 0)),
     }
 
 
@@ -130,6 +137,7 @@ class PrefixCacheTracker:
         hit_tokens = int(usage.get("hit_tokens") or 0)
         miss_tokens = int(usage.get("miss_tokens") or 0)
         output_tokens = int(usage.get("output_tokens") or 0)
+        unmetered = int(usage.get("unmetered_requests") or 0)
         with self._lock:
             target = self._global.setdefault(model, _ModelStats())
             target.requests += reqs
@@ -137,6 +145,7 @@ class PrefixCacheTracker:
             target.hit_tokens += hit_tokens
             target.miss_tokens += miss_tokens
             target.output_tokens += output_tokens
+            target.unmetered_requests += unmetered
             if run_id:
                 per_run = self._runs.setdefault(run_id, {})
                 run_target = per_run.setdefault(model, _ModelStats())
@@ -145,12 +154,22 @@ class PrefixCacheTracker:
                 run_target.hit_tokens += hit_tokens
                 run_target.miss_tokens += miss_tokens
                 run_target.output_tokens += output_tokens
+                run_target.unmetered_requests += unmetered
+
+    def restore_run(self, run_id: str, models: dict[str, dict[str, int]]) -> None:
+        """Seed missing counters after a restart without charging the process totals twice."""
+        with self._lock:
+            for model, saved in models.items():
+                target = self._runs.setdefault(run_id, {}).setdefault(model, _ModelStats())
+                for field in _ModelStats.__dataclass_fields__:
+                    setattr(target, field, max(getattr(target, field), saved.get(field, 0)))
 
     def global_snapshot(self) -> dict[str, Any]:
         with self._lock:
             per_model = {model: _stats_to_dict(stats) for model, stats in sorted(self._global.items())}
             totals = _ModelStats()
             for stats in self._global.values():
+                totals.unmetered_requests += stats.unmetered_requests
                 totals.requests += stats.requests
                 totals.input_tokens += stats.input_tokens
                 totals.hit_tokens += stats.hit_tokens
@@ -171,6 +190,7 @@ class PrefixCacheTracker:
             per_model = {model: _stats_to_dict(stats) for model, stats in sorted(per_run.items())}
             totals = _ModelStats()
             for stats in per_run.values():
+                totals.unmetered_requests += stats.unmetered_requests
                 totals.requests += stats.requests
                 totals.input_tokens += stats.input_tokens
                 totals.hit_tokens += stats.hit_tokens
