@@ -1,5 +1,6 @@
 """Frozen stage-0 domain contracts used by persistence and later runtime stages."""
 
+import asyncio
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
@@ -106,6 +107,8 @@ class ContractEvaluator:
         consistency_passed: Optional[bool] = None,
         evidence_card_coverage: Optional[Dict[str, Any]] = None,
     ) -> ContractVerdict:
+        from deepresearch_agent.config.settings import CLAIM_NLI_MODEL_DIR
+        from .local_nli import get_inference
         from .verifiers import DeterministicVerifiers
 
         verifier = DeterministicVerifiers(
@@ -114,12 +117,15 @@ class ContractEvaluator:
             report=report,
             evidence=evidence,
         )
+        # Tokenization, model initialization and inference must not stall SSE
+        # or other Runs on the same event loop.
+        support = await asyncio.to_thread(lambda: verifier.claim_support(get_inference(CLAIM_NLI_MODEL_DIR)))
         checks = [
             verifier.source_match(),
             verifier.min_evidence(min_evidence),
             verifier.citation_integrity(),
             verifier.required_section(required_sections or []),
-            verifier.claim_support(),
+            support,
             verifier.report_consistency(consistency_passed),
             verifier.source_diversity(),
         ]

@@ -93,6 +93,7 @@ AUTO_RESUME_RUNS = _get_env_bool("AUTO_RESUME_RUNS", True)
 # 恢复时把心跳刷新的 usage 合并回 checkpoint 快照，避免账本回退。
 # 关闭后恢复按 checkpoint 记账（旧行为），用于紧急回滚。
 USAGE_MERGE_ON_RESUME = _get_env_bool("USAGE_MERGE_ON_RESUME", True)
+CLAIM_NLI_MODEL_DIR = os.getenv("CLAIM_NLI_MODEL_DIR", "").strip() or None
 CONTEXT_MAX_CHARS = _require_positive("CONTEXT_MAX_CHARS", _get_env_int("CONTEXT_MAX_CHARS", 16000) or 16000)
 CONTEXT_RECENT_TURNS = _require_positive("CONTEXT_RECENT_TURNS", _get_env_int("CONTEXT_RECENT_TURNS", 8) or 8)
 CONTEXT_MAX_TOKENS = _require_positive("CONTEXT_MAX_TOKENS", _get_env_int("CONTEXT_MAX_TOKENS", 12000) or 12000)
