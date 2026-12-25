@@ -552,6 +552,25 @@ async def test_retryable_transport_error_retries_same_execution_once(database, t
     assert {"run.retrying", "run.retry_resumed"}.issubset({event.event_type for event in events})
 
 
+class InjectedCrash(BaseException):
+    """绕过普通异常处理，保留刚持久化的检查点。"""
+
+
+def interrupt_after(target, method, *, match=lambda *args, **kwargs: True, occurrence=1):
+    original = getattr(target, method)
+
+    async def wrapped(*args, **kwargs):
+        nonlocal occurrence
+        result = await original(*args, **kwargs)
+        if match(*args, **kwargs):
+            occurrence -= 1
+            if occurrence == 0:
+                raise InjectedCrash()
+        return result
+
+    setattr(target, method, wrapped)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("limit", "cut"),
@@ -559,10 +578,17 @@ async def test_retryable_transport_error_retries_same_execution_once(database, t
 )
 async def test_deep_research_checkpoint_equivalence(database, tmp_path, limit, cut):
     """两次离线请求在正常执行、落库前重启和落库后重启时必须产生相同的账本。"""
-    from deepresearch_agent.harness.workflow import DeepResearchDriver
+    await check_recovered_ledger(database, tmp_path, limit, cut)
 
-    class InjectedCrash(BaseException):
-        """绕过普通异常处理，保留刚持久化的检查点。"""
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cut", ["prepare_tool_call", "complete_tool_call", "upsert", "reporting", "verifying"])
+async def test_recovery_between_commits(database, tmp_path, cut):
+    await check_recovered_ledger(database, tmp_path, 2, cut)
+
+
+async def check_recovered_ledger(database, tmp_path, limit, cut):
+    from deepresearch_agent.harness.workflow import DeepResearchDriver
 
     actual_calls = []
 
@@ -591,22 +617,17 @@ async def test_deep_research_checkpoint_equivalence(database, tmp_path, limit, c
     )
     runtime = build_runtime(database, tmp_path, factory)
     if cut:
-        save = runtime.checkpoints.save
-        snapshots = 0
-
-        async def save_and_interrupt(context, stage):
-            nonlocal snapshots
-            checkpoint = await save(context, stage)
-            if stage == "executing":
-                snapshots += 1
-                if snapshots == cut:
-                    raise InjectedCrash()
-            return checkpoint
-
-        runtime.checkpoints.save = save_and_interrupt
+        stage = cut if cut in ("reporting", "verifying") else "executing"
+        if cut in ("prepare_tool_call", "complete_tool_call"):
+            interrupt_after(runtime.trajectory, cut)
+        elif cut == "upsert":
+            interrupt_after(runtime.evidence_repository, cut)
+        else:
+            interrupt_after(runtime.checkpoints, "save", match=lambda ctx, s: s == stage,
+                            occurrence=cut if isinstance(cut, int) else 1)
         with pytest.raises(InjectedCrash):
             await runtime.execute_run(run.run_id)
-        assert (await CheckpointRepository(database).latest(run.run_id)).stage == "executing"
+        assert (await CheckpointRepository(database).latest(run.run_id)).stage == stage
         await RunRepository(database).update_status(run.run_id, status="interrupted", current_stage="interrupted")
         runtime = build_runtime(database, tmp_path, factory)
 
@@ -616,12 +637,142 @@ async def test_deep_research_checkpoint_equivalence(database, tmp_path, limit, c
     assert result.budget_usage.tavily_calls == result.budget_usage.provider_requests == 2
     assert result.budget_usage.tool_calls == 2
     async with database.sessions() as session:
-        tools = await session.scalars(select(ToolCallModel).where(ToolCallModel.run_id == run.run_id))
+        tools = (await session.scalars(select(ToolCallModel).where(ToolCallModel.run_id == run.run_id))).all()
         assert sorted((row.tool_call_id, row.status) for row in tools) == [
             (call_id, "completed") for _, call_id in actual_calls
         ]
     evidence = await EvidenceRepository(database).list_for_run(run.run_id)
     assert sorted((item.source_id, item.tool_call_id) for item in evidence) == actual_calls
+    by_call = {item.tool_call_id: item.evidence_id for item in evidence}
+    for row in tools:
+        assert json.loads(row.result_json)["result_ids"] == [by_call[row.tool_call_id]]
+        assert json.loads(row.args_json)["query"] == f"query-{row.tool_call_id[-1]}"
+    events = await EventRepository(database).list_after(run.run_id)
+    for kind, key, expected in [
+        ("tool.completed", "tool_call_id", by_call.keys()),
+        ("evidence.added", "evidence_id", by_call.values()),
+    ]:
+        assert sorted(json.loads(e.payload_json)[key] for e in events if e.event_type == kind) == sorted(expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cut", ["executing", "replanning", "replan_transition", None])
+async def test_empty_search_replans_once_and_preserves_cache_usage(database, tmp_path, cut):
+    from deepresearch_agent.harness.workflow import DeepResearchDriver
+
+    calls = []
+
+    def factory(context, events=None):
+        provider = SimpleNamespace(provider_name="tavily", stats={"requests": 0, "cache_hits": 0})
+        inner = SimpleNamespace(provider_results=[], provider_calls=[])
+
+        async def stream(query):
+            call_id = f"call_{len(calls)}"
+            results = FakeDriver(context).results if calls else []
+            provider.stats["requests" if calls else "cache_hits"] += 1
+            calls.append(call_id)
+            inner.provider_calls.append({"tool_call_id": call_id, "query": query, "results": results})
+            inner.provider_results.extend(results)
+            yield {"answer": "第二轮模拟检索找到两条可用于报告的证据。"}
+
+        tool = SimpleNamespace(thinking_stream=stream, deep_research=inner)
+        return DeepResearchDriver(context, SimpleNamespace(retrieval_provider=provider, research_tool=tool), events)
+
+    _, run = await create_run(database, source_mode=SourceMode.WEB)
+    runtime = build_runtime(database, tmp_path, factory)
+    if cut:
+        if cut == "replan_transition":
+            interrupt_after(runtime, "_transition", match=lambda ctx, target, **kw: target is RunStatus.REPLANNING)
+        else:
+            interrupt_after(runtime.checkpoints, "save", match=lambda ctx, stage: stage == cut)
+        with pytest.raises(InjectedCrash):
+            await runtime.execute_run(run.run_id)
+        await RunRepository(database).update_status(run.run_id, status="interrupted", current_stage="interrupted")
+        runtime = build_runtime(database, tmp_path, factory)
+    result = await runtime.execute_run(run.run_id)
+    assert result.status is RunStatus.COMPLETED
+    assert result.budget_usage.replans == 1
+    assert result.budget_usage.provider_requests == result.budget_usage.provider_cache_hits == 1
+    assert result.budget_usage.tavily_calls == 2
+    assert calls == ["call_0", "call_1"]
+    empty = await runtime.trajectory.get_tool_call("call_0")
+    assert json.loads(empty.result_json)["result_ids"] == []
+    assert [item["tool_call_id"] for item in result.workflow_state["provider_calls"]] == ["call_1"]
+    assert {item.tool_call_id for item in await EvidenceRepository(database).list_for_run(run.run_id)} == {"call_1"}
+
+
+@pytest.mark.asyncio
+async def test_local_validation_in_web_run_does_not_spend_search_budget(database, tmp_path):
+    class ValidatingDriver(FakeDriver):
+        def execution_records(self):
+            records = super().execution_records()
+            records[0].tool_calls.append(ToolCall(tool_name="answer_validator", args={}, tool_call_id="local"))
+            return records
+
+    _, run = await create_run(database, source_mode=SourceMode.WEB, budget=BudgetLimits(max_tavily_calls=1).model_dump())
+    factory = lambda ctx, events=None: ValidatingDriver(ctx)
+    runtime = build_runtime(database, tmp_path, factory)
+    interrupt_after(runtime.checkpoints, "save", match=lambda ctx, stage: stage == "executing", occurrence=2)
+    with pytest.raises(InjectedCrash):
+        await runtime.execute_run(run.run_id)
+    await RunRepository(database).update_status(run.run_id, status="interrupted", current_stage="interrupted")
+    result = await build_runtime(database, tmp_path, factory).execute_run(run.run_id)
+    assert result.status is RunStatus.COMPLETED
+    assert result.budget_usage.tool_calls == 2
+    assert result.budget_usage.tavily_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_duplicate_hits_preserve_call_positions_and_legacy_metadata(database):
+    from deepresearch_agent.harness.workflow import DeepResearchDriver
+
+    message, run = await create_run(database, source_mode=SourceMode.WEB)
+    ctx = RunContext(
+        run_id=run.run_id, session_id=run.session_id, trigger_message_id=message.message_id,
+        source_mode=SourceMode.WEB, workflow_mode=WorkflowMode.DEEP_RESEARCH,
+        status=RunStatus.EXECUTING, original_query=message.content,
+    )
+    item = FakeDriver(ctx).results[0]
+    calls = [
+        {"tool_call_id": f"call_{i}", "query": f"q{i}", "results": [item.model_copy(deep=True)]}
+        for i in range(2)
+    ]
+    driver = DeepResearchDriver(ctx, SimpleNamespace(
+        research_tool=SimpleNamespace(provider_calls=calls), ask=lambda *args, **kw: "answer",
+    ))
+    await driver.execute()
+    for task_id, call_id, provider, result in driver.evidence_results():
+        EvidenceLedger().assign(run_id=run.run_id, task_id=task_id, tool_call_id=call_id, provider=provider, results=[result])
+    assert driver.results[0].result_id == driver.results[1].result_id
+    ctx.workflow_state = driver.snapshot()
+    for legacy in (False, True):
+        if legacy:
+            ctx.workflow_state.pop("provider_calls")
+        restored = DeepResearchDriver(ctx, SimpleNamespace())
+        assert [(call_id, result.metadata.extra["tool_call_id"]) for _, call_id, _, result in restored.evidence_results()] == [
+            ("call_0", "call_0"), ("call_1", "call_1"),
+        ]
+
+
+@pytest.mark.asyncio
+async def test_legacy_early_snapshot_recovers_only_run_local_tavily_ids(database):
+    from deepresearch_agent.harness.workflow import DeepResearchDriver
+
+    message, run = await create_run(database, source_mode=SourceMode.WEB)
+    ctx = RunContext(
+        run_id=run.run_id, session_id=run.session_id, trigger_message_id=message.message_id,
+        source_mode=SourceMode.WEB, workflow_mode=WorkflowMode.DEEP_RESEARCH,
+        status=RunStatus.EXECUTING, original_query=message.content,
+    )
+    results = FakeDriver(ctx).results
+    ids = ["call_" + char * 32 for char in "ab"]
+    for item, call_id in zip(results, ids):
+        item.metadata.extra["artifact_path"] = f"{run.run_id}/tavily/{call_id}.json"
+    ctx.workflow_state = {"answer": "answer", "results": [item.to_dict() for item in results]}
+    driver = DeepResearchDriver(ctx, SimpleNamespace())
+    assert [call_id for _, call_id, _, _ in driver.evidence_results()] == ids
+    ctx.workflow_state["results"][0]["metadata"]["extra"]["artifact_path"] = f"another_run/tavily/{ids[0]}.json"
+    assert DeepResearchDriver(ctx, SimpleNamespace()).evidence_results()[0][1] != ids[0]
 
 
 @pytest.mark.asyncio
