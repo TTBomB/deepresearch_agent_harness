@@ -15,18 +15,21 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from deepresearch_agent.agents.multi_agent.core.retrieval_result import RetrievalResult
-from deepresearch_agent.config.settings import CLAIM_NLI_MODEL_DIR
+from deepresearch_agent.config.settings import CLAIM_NLI_MODEL_DIR, CLAIM_RETRIEVAL_MODEL_DIR
 from deepresearch_agent.harness.claims import CITATION
 from deepresearch_agent.harness.contracts import SourceMode
 from deepresearch_agent.harness.evidence import EvidenceLedger
 from deepresearch_agent.harness.local_nli import get_inference
+from deepresearch_agent.harness.local_retrieval import get_encoder
 from deepresearch_agent.harness.report_safety import add_inline_citations
 from deepresearch_agent.harness.verifiers.deterministic import DeterministicVerifiers
 
 
 def replay(database: Path, mode: str) -> dict:
     infer = get_inference(CLAIM_NLI_MODEL_DIR)
+    encoder = get_encoder(CLAIM_RETRIEVAL_MODEL_DIR)
     stats = dict(mode=mode, verifier="local_nli" if infer else "rules", reports=0, evidence=0,
+                 retrieval="multilingual_e5" if encoder else "lexical",
                  expanded=0, claims=0, supported=0, contradicted=0, insufficient=0,
                  any_supported=0, all_supported=0, invalid_snapshots=0)
     with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
@@ -60,7 +63,7 @@ def replay(database: Path, mode: str) -> dict:
                 draft = re.sub(r" *" + CITATION.pattern, "", report)
                 report = add_inline_citations(draft, {item["evidence_id"]: item["summary"] for item in evidence})
             verifier = DeterministicVerifiers(run_id=run_id, source_mode=source, report=report, evidence=evidence)
-            check = verifier.claim_support(infer)
+            check = verifier.claim_support(infer, encoder=encoder)
             actual = check.observed["actual"]
             stats["any_supported"] += int(actual["supported"] > 0)
             stats["all_supported"] += int(check.passed)

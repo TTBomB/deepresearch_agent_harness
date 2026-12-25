@@ -1,0 +1,20 @@
+{"id":"museum","group":"cross_language","source":"The museum cafe is being renovated. The permanent collection remains open to the public.","positive":"公众仍然可以参观博物馆的常设展览。","negative":"博物馆的常设展览已经停止对外开放。"}
+{"id":"farm","group":"numeric","source":"桃园今年收获了36吨水果。梨园今年收获了52吨水果。","positive":"梨园今年的水果产量为52吨。","negative":"桃园今年收获了52吨水果。"}
+{"id":"invoice","group":"paraphrase","source":"系统会在收到款项后自动向客户发送电子发票。纸质发票可在服务台申请。","positive":"付款后客户会自动收到电子发票。","negative":"每位客户付款后都会自动收到纸质发票。"}
+{"id":"rental","group":"cross_language","source":"所有租用的工具须在周五前归还。工具损坏应当及时报告。","positive":"All rented tools must be returned before Friday.","negative":"The rented tools may be returned the following Monday."}
+{"id":"tower","group":"paraphrase","source":"The observation deck was closed due to high winds. The restaurant on the ground floor stayed open.","positive":"Strong winds caused the observation deck to close.","negative":"High winds forced the ground-floor restaurant to close."}
+{"id":"server","group":"numeric","source":"The server stores daily backups for 14 days. Monthly backups are retained for 180 days.","positive":"Daily backups are kept for 14 days.","negative":"Monthly backups are kept for 14 days."}
+{"id":"screen","group":"cross_language","source":"The screen automatically dims in low light. The keyboard has a separate brightness control.","positive":"环境光较暗时屏幕会自动调低亮度。","negative":"键盘和屏幕使用同一亮度控制器。"}
+{"id":"parcelboat","group":"paraphrase","source":"因大雾影响，往返两岛之间的轮渡暂停运营。码头售票处仍提供退票服务。","positive":"两岛间的渡船因雾停航。","negative":"渡轮暂停运营后码头停止了退票服务。"}
+{"id":"orchid","group":"cross_language","source":"兰花展于周六开幕。所有参展花卉都来自本地种植者。","positive":"Local growers supplied all the flowers for the exhibition.","negative":"The flower exhibition opens on Monday."}
+{"id":"paper","group":"numeric","source":"西部工厂的用纸量下降了12%。东部工厂的用纸量下降了5%。","positive":"西部工厂的纸张消耗量减少12%。","negative":"西部工厂的用纸量上升了12%。"}
+{"id":"wifi","group":"paraphrase","source":"Wireless internet is available in the lobby. A password is needed to connect.","positive":"Connecting to the lobby Wi-Fi requires a password.","negative":"Guests can use the lobby Wi-Fi without a password."}
+{"id":"carriage","group":"cross_language","source":"Wheelchairs are available at the main entrance. Visitors may borrow them at no charge.","positive":"参观者可免费借用轮椅。","negative":"参观者必须付费租用轮椅。"}
+{"id":"hiring","group":"numeric","source":"研发部门今年录用新员工27人。市场部门录用新员工13人。","positive":"今年研发部门新招录了27人。","negative":"研发部门今年录用新员工13人。"}
+{"id":"shoes","group":"cross_language","source":"在进入舞蹈教室之前，学生必须换上室内鞋。书包可以放入储物柜。","positive":"Students must change into indoor shoes before entering the dance studio.","negative":"Students have to leave their shoes in a locker before entering the dance studio."}
+{"id":"permit","group":"paraphrase","source":"入园游客不允许在园内露营。园区设有供游客短暂休息的长椅。","positive":"园区禁止游客露营。","negative":"游客可以在园区内搭帐篷过夜。"}
+{"id":"concert","group":"numeric","source":"Tickets for the evening performance cost 35 dollars. The afternoon concert costs 15 dollars.","positive":"The evening show costs 35 dollars per ticket.","negative":"The evening show costs 15 dollars per ticket."}
+{"id":"water","group":"cross_language","source":"The reservoir supplies drinking water to three towns. Fishing in the reservoir is forbidden.","positive":"该水库禁止垂钓。","negative":"该水库允许游客钓鱼。"}
+{"id":"harvest","group":"numeric","source":"2023年小麦产量为260吨。2024年小麦产量为310吨。","positive":"2024年共收获小麦310吨。","negative":"2023年小麦产量为310吨。"}
+{"id":"labels","group":"paraphrase","source":"All bottles in this batch are made from recycled glass. The labels use paper from certified forests.","positive":"Recycled glass was used to make every bottle in this batch.","negative":"Every bottle in this batch is made from plastic."}
+{"id":"repair","group":"cross_language","source":"该维修中心只在工作日营业。更换零件需要额外收费。","positive":"Replacement parts cost extra at the repair centre.","negative":"The repair centre is open every weekend."}
