@@ -134,7 +134,11 @@ class SectionWriter:
 
             generated = self._invoke_llm(prompt)
             contents.append(generated.strip())
-            used_ids.extend([item.result_id for item in batch])
+            for item in batch:
+                if item.source == "custom" and item.metadata.extra.get("report_input") == "digest":
+                    used_ids.extend(item.metadata.extra["digest_evidence_ids"])
+                else:
+                    used_ids.append(item.result_id)
 
         final_content = "\n\n".join(contents).strip()
         final_content = self._sanitize_content(section.title, final_content)
@@ -176,13 +180,22 @@ class SectionWriter:
         """
         lines = []
         for item in entries:
+            # The pipeline already applied a token budget. A second 200-character
+            # slice can cut off units, qualifiers and all but the first source.
+            kind = item.metadata.extra.get("report_input")
+            if item.source == "custom" and kind == "digest":
+                lines.append(str(item.evidence))
+                continue
+            if item.source == "custom" and kind == "card":
+                lines.append(f"[{item.result_id}] {item.evidence}")
+                continue
             snippet = ""
             if isinstance(item.evidence, str):
                 snippet = item.evidence[:200].replace("\n", " ")
             elif isinstance(item.evidence, dict):
                 snippet = str({k: v for k, v in list(item.evidence.items())[:4]})
             line = (
-                f"- {item.result_id} | {item.granularity} | {item.source} | "
+                f"- [{item.result_id}] | {item.granularity} | {item.source} | "
                 f"置信度:{item.metadata.confidence:.2f} | 摘要:{snippet}"
             )
             lines.append(line)

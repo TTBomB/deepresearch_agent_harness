@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from deepresearch_agent.agents.multi_agent.core.retrieval_result import RetrievalResult
 from deepresearch_agent.agents.multi_agent.reporter.outline_builder import ReportOutline, SectionOutline
 from deepresearch_agent.context.tokens import count_tokens
-from deepresearch_agent.harness.claims import chunks
+from deepresearch_agent.harness.claims import CITATION, chunks
 
 
 class EvidenceCard(BaseModel):
@@ -267,7 +267,7 @@ class EvidenceCardPipeline:
         output: list[EvidenceDigest] = []
         for index, batch in enumerate(batches):
             ids = [item for digest in batch for item in digest.evidence_ids]
-            text = " ".join(digest.summary for digest in batch)
+            text = "\n".join(digest.summary for digest in batch)
             summary = self._truncate_tokens(text, self.digest_max_tokens)
             output.append(EvidenceDigest(
                 digest_id=f"digest_l{max(item.level for item in batch) + 1}_{index}",
@@ -282,11 +282,11 @@ class EvidenceCardPipeline:
         lines = []
         for card in cards:
             claim = card.claims[0] if card.claims else card.summary
-            lines.append(f"[{card.evidence_id}] {claim}")
+            lines.append(f"[{card.evidence_id}] {CITATION.sub('', claim)}")
             if card.conflict_findings:
-                lines.append(f"[{card.evidence_id}] 冲突/不一致: {'; '.join(card.conflict_findings)}")
+                lines.append(f"[{card.evidence_id}] 冲突/不一致: {CITATION.sub('', '; '.join(card.conflict_findings))}")
             if card.limitations:
-                lines.append(f"[{card.evidence_id}] 局限/不确定性: {'; '.join(card.limitations)}")
+                lines.append(f"[{card.evidence_id}] 局限/不确定性: {CITATION.sub('', '; '.join(card.limitations))}")
         summary = self._truncate_tokens("\n".join(lines), self.digest_max_tokens)
         return EvidenceDigest(
             digest_id=f"digest_l{level}_{index}",
@@ -298,21 +298,15 @@ class EvidenceCardPipeline:
 
     @staticmethod
     def _card_result(card: EvidenceCard) -> RetrievalResult:
-        # Keep the stable original evidence ID; only the prompt payload is compacted.
-        payload = (
-            f"主题: {', '.join(card.topics)}\n"
-            f"主张: {'; '.join(card.claims)}\n"
-            f"安全性: {'; '.join(card.safety_findings) or '未单独报告'}\n"
-            f"局限: {'; '.join(card.limitations) or '未单独报告'}\n"
-            f"冲突: {'; '.join(card.conflict_findings) or '未单独报告'}\n"
-            f"摘要: {card.summary}"
-        )
+        # The card summary already contains its source sentences and was
+        # bounded by the card token budget. Avoid repeating the same facts.
         return RetrievalResult(
             result_id=card.evidence_id,
             granularity="Chunk",
-            evidence=payload,
+            evidence=CITATION.sub("", card.summary),
             metadata={
                 "source_id": card.source_id,
+                "extra": {"report_input": "card"},
                 "source_type": "webpage" if card.source_mode == "web" else "chunk",
                 "title": card.title,
                 "url": card.url,
@@ -329,14 +323,12 @@ class EvidenceCardPipeline:
     def _digest_result(digest: EvidenceDigest, cards: list[EvidenceCard]) -> RetrievalResult:
         first = next(card for card in cards if card.evidence_id in digest.evidence_ids)
         return RetrievalResult(
-            result_id=digest.evidence_ids[0],
+            result_id=digest.digest_id,
             granularity="Chunk",
-            evidence=(
-                f"本摘要覆盖全部证据ID: {', '.join(digest.evidence_ids)}\n"
-                f"摘要内容: {digest.summary}"
-            ),
+            evidence=digest.summary,
             metadata={
                 "source_id": first.source_id,
+                "extra": {"report_input": "digest", "digest_evidence_ids": digest.evidence_ids},
                 "source_type": "webpage" if first.source_mode == "web" else "chunk",
                 "title": f"Evidence Digest ({len(digest.evidence_ids)} items)",
                 "url": first.url,

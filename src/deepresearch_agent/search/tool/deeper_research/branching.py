@@ -1,5 +1,7 @@
 from typing import Dict, List, Optional, Any
 
+from deepresearch_agent.config.prompts.reasoning_prompts import RESEARCH_ANSWER_RULES
+
 
 def create_multiple_reasoning_branches(tool, query_id, hypotheses: Optional[List[str]] = None) -> Dict[str, Dict[str, Any]]:
     """
@@ -134,6 +136,19 @@ def detect_and_resolve_contradictions(tool, query_id):
     tool._contradiction_detailed_cache[cache_key] = result
 
     return result
+
+
+def write_final_answer(tool, prompt: str, think: str, query_id: str) -> str:
+    """Use the same evidence constraints for streaming and synchronous reports."""
+    response = tool.llm.invoke(prompt + "\n\n" + RESEARCH_ANSWER_RULES)
+    answer = response.content if hasattr(response, "content") else str(response)
+    # A Run assigns stable evidence IDs after research. Legacy numeric
+    # footnotes here would become stray numbers in the claim verifier.
+    if not tool._use_ledger_citations:
+        cited = generate_citations(tool, answer, query_id)
+        if len(cited) > len(answer):
+            answer = cited
+    return f"<think>{think}</think>\n\n{answer}"
 
 
 def generate_citations(tool, answer, query_id):

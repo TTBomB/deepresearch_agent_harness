@@ -19,6 +19,7 @@ from deepresearch_agent.config.settings import (
     relationship_types
 )
 from deepresearch_agent.config.prompts import RELEVANT_EXTRACTION_PROMPT
+from deepresearch_agent.search.tool.deeper_research.branching import write_final_answer
 from deepresearch_agent.search.tool.reasoning.prompts import kb_prompt
 from deepresearch_agent.graph.extraction.entity_extractor import EntityRelationExtractor
 from deepresearch_agent.search.tool.deep_research_tool import DeepResearchTool
@@ -33,7 +34,6 @@ from deepresearch_agent.search.tool.deeper_research import (
     enhance_search_with_coe,
     create_multiple_reasoning_branches,
     detect_and_resolve_contradictions,
-    generate_citations,
     merge_reasoning_branches,
 )
 
@@ -91,6 +91,7 @@ class DeeperResearchTool:
         
         # 5. 继承原有的深度研究工具功能
         self.deep_research = DeepResearchTool(provider=provider, run_id=run_id)
+        self._use_ledger_citations = provider is not None and bool(run_id)
 
         # 6. 查询生成器
         self.query_generator = self.deep_research.query_generator
@@ -909,30 +910,8 @@ class DeeperResearchTool:
                     else:
                         enhanced_prompt += f"- 矛盾{i+1}: {contradiction.get('analysis', '')}\n"
             
-            # 请求生成最终答案
-            enhanced_prompt += """
-            请基于以上所有信息，生成一个全面深入的回答。回答应该:
-            1. 直接回答用户问题
-            2. 结构清晰，逻辑性强
-            3. 整合所有相关信息，包括知识图谱和社区分析的见解
-            4. 如有必要，指出信息中的不确定性或矛盾
-            5. 对问题的不同方面进行全面分析
-            """
-            
             try:
-                # 使用增强提示生成最终答案
-                final_response = self.llm.invoke(enhanced_prompt)
-                enhanced_answer = final_response.content if hasattr(final_response, 'content') else str(final_response)
-                
-                # 将增强答案与思考过程结合
-                final_answer = f"<think>{think}</think>\n\n{enhanced_answer}"
-                
-                # 生成引用标记  
-                cited_answer = generate_citations(self, enhanced_answer, query_id)
-                
-                # 如果引用生成成功，使用带引用的答案
-                if len(cited_answer) > len(enhanced_answer):
-                    final_answer = f"<think>{think}</think>\n\n{cited_answer}"
+                final_answer = write_final_answer(self, enhanced_prompt, think, query_id)
                 
                 # 缓存最终答案
                 self._final_answer_cache[final_answer_key] = final_answer
@@ -2068,31 +2047,7 @@ class DeeperResearchTool:
                         else:
                             enhanced_prompt += f"- 矛盾{i+1}: {contradiction.get('analysis', '')}\n"
                 
-                # 请求生成最终答案
-                enhanced_prompt += """
-                请基于以上所有信息，生成一个全面深入的回答。回答应该:
-                1. 直接回答用户问题
-                2. 结构清晰，逻辑性强
-                3. 整合所有相关信息，包括知识图谱和社区分析的见解
-                4. 如有必要，指出信息中的不确定性或矛盾
-                5. 对问题的不同方面进行全面分析
-                """
-                
-                # 使用增强提示生成最终答案
-                final_response = self.llm.invoke(enhanced_prompt)
-                enhanced_answer = final_response.content if hasattr(final_response, 'content') else str(final_response)
-                
-                # 将增强答案与思考过程结合
-                final_answer = f"<think>{think}</think>\n\n{enhanced_answer}"
-                
-                # 生成引用标记
-                cited_answer = generate_citations(self, enhanced_answer, query_id)
-                
-                # 如果引用生成成功，使用带引用的答案
-                if len(cited_answer) > len(enhanced_answer):
-                    final_answer = f"<think>{think}</think>\n\n{cited_answer}"
-                
-                return final_answer
+                return write_final_answer(self, enhanced_prompt, think, query_id)
             except Exception as e:
                 # 如果增强生成失败，回退到原始方法
                 self._log(f"\n[深度研究] 增强答案生成失败: {e}，回退到标准方法")
