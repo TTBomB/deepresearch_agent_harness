@@ -145,6 +145,20 @@ async def test_graphrag_provider_maps_existing_structured_results():
     assert [(r.source_mode, r.metadata.source_id) for r in results] == [("graphrag", "chunk-1")]
 
 
+def test_tavily_preserves_line_boundaries_without_changing_deduplication(tmp_path):
+    from deepresearch_agent.retrieval.web_utils import content_hash
+
+    provider = TavilyProvider(api_key="test", client=object(), cache_dir=tmp_path)
+    raw = "  First  sentence.\r\n\r\n  Second sentence.  "
+    results = provider._map_results({"results": [
+        {"url": "https://example.com/page", "raw_content": raw, "score": 0.9},
+        {"url": "https://example.com/page", "content": "First sentence. Second sentence.", "score": 0.6},
+    ]}, artifact=None)
+    assert len(results) == 1
+    assert results[0].evidence == "First sentence.\nSecond sentence."
+    assert results[0].metadata.content_hash == content_hash(raw)
+
+
 @pytest.mark.asyncio
 async def test_tavily_200_maps_normalizes_deduplicates_and_hides_key(tmp_path: Path):
     class Client:

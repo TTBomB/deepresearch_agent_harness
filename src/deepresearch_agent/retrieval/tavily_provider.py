@@ -152,7 +152,9 @@ class TavilyProvider:
             except ValueError:
                 continue
             body = str(item.get("raw_content") or item.get("content") or "")
-            normalized = normalize_content(body)
+            # Keep a hard boundary between source lines for adjacent-sentence
+            # verification. content_hash still canonicalizes all whitespace.
+            normalized = "\n".join(normalize_content(line) for line in body.splitlines() if line.strip())
             digest = content_hash(normalized)
             published = self._parse_datetime(item.get("published_date") or item.get("published_at"))
             score = min(1.0, max(0.0, float(item.get("score") or 0.5)))
