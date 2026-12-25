@@ -6,6 +6,7 @@
 
 | 文档 | 答的问题 | 关键数据 |
 |---|---|---|
+| [SEMANTIC_RECALL.md](SEMANTIC_RECALL.md) | 换一种语言或说法后还能找到原文吗？ | 留出集前三命中从 13/20 增至 20/20，正确引用且复核通过从 10/20 增至 12/20 |
 | [BUDGET_EXPERIMENT.md](BUDGET_EXPERIMENT.md) | 预算耗尽时系统会怎样？ | 修复前 `evidence=0`；修复后 `evidence=10` |
 | [RECOVERY_EXPERIMENT.md](RECOVERY_EXPERIMENT.md) | 崩溃恢复会不会重复执行？ | 崩溃前无任何落库；恢复后整段重放 |
 | [CONTEXT_REDUNDANCY_REPORT.md](CONTEXT_REDUNDANCY_REPORT.md) | 上下文压缩机制能复现吗？ | 7 证据/5 章节：暴露量 ↓77.39%（README 声称 ↓93.58%，条件不同） |
@@ -39,6 +40,8 @@
 | `b510bd7` → `d4a531b` | 更新恢复演练样本，加入局部修正、复验和重新检索 |
 | `3cb0372` → `6474c4c` | 比较四种检查方法，修复旧运行兼容性、主体和范围误判 |
 | `2d3cfef` → `60d6712` | 简报和预算保护模式按句引用，增加只读历史回放 |
+| `e2652c7` → `5a641f0` | 固定多来源评测样例，加入离线 E5 编码器和校验脚本 |
+| `d9fbd15` → `6597fdb` | 只补查原先证据不足的主张，增加独立留出集和引用复核统计 |
 
 ## 已知边界（不要过度宣称）
 

@@ -108,7 +108,7 @@ Planner 将研究问题拆解为 DAG 任务图，Worker 在隔离状态中串行
 - “白板”按时间线展示每轮对话、AI 回复、Run 事件、工具参数与完整输出；
 - 服务重启后可从 Checkpoint 恢复，并通过 Durable Event Replay 补齐前端进度；
 - Evidence Ledger 打通“检索来源 → 工具调用 → 任务 → 报告引用 → 验证门禁”证据链。
-- 报告按主张核对所引证据，默认使用本地规则，可选用离线多语言模型。旧报告回放中仍有大量主张无法匹配，详见[核验流程、离线评测和已知限制](docs/repro/CLAIM_VERIFICATION.md)。
+- 报告按主张核对所引证据，默认使用本地规则。可选用[离线自然语言推断](docs/repro/CLAIM_VERIFICATION.md)核验结论，证据不足时可再用[多语言语义检索](docs/repro/SEMANTIC_RECALL.md)寻找其他片段。旧报告回放中仍有大量主张无法匹配。
 
 ### 5. 受控自进化
 
