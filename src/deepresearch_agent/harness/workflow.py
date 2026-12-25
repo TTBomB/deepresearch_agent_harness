@@ -29,7 +29,7 @@ from deepresearch_agent.config.settings import (
 )
 from deepresearch_agent.evolution.skill_compiler import compile_runtime_policy, policy_prompt
 
-from .claims import chunks, clean
+from .report_evidence import select_excerpts
 from .run_context import RunContext
 from .evidence import EvidenceLedger
 from .report_safety import add_inline_citations, has_internal_material, rank_evidence, sanitize_report
@@ -63,46 +63,17 @@ class WorkflowDriver(Protocol):
     def plan_record(self) -> tuple[dict[str, Any], list[dict[str, Any]]] | None: ...
 
 
-def _cited_excerpt(item: RetrievalResult, limit: int) -> list[str]:
-    """Quote complete passages with their own ID, never a mid-sentence prefix."""
-    text = sanitize_report(EvidenceLedger.verification_text(item.evidence))
-    lines = []
-    for line in text.splitlines():
-        if line.startswith("#"):
-            continue
-        for start, end in chunks(line):
-            passage = clean(line[start:end])
-            if not passage or not re.search(r"\w", passage):
-                continue
-            if len(passage) > limit:
-                return lines
-            lines.append(f"- {passage} [{item.result_id}]")
-            limit -= len(passage)
-            if len(lines) == 4:
-                return lines
-    return lines
-
-
 def _evidence_only_report(
     results: list[RetrievalResult],
     *,
+    query: str = "",
     title: str = "修复后的研究报告",
 ) -> tuple[str, list[RetrievalResult]]:
-    """Build a conservative report that cannot introduce unsupported claims."""
-    selected: list[RetrievalResult] = []
-    seen_ids: set[str] = set()
-    lines: list[str] = []
-    for item in rank_evidence(results):
-        if not item.result_id or item.result_id in seen_ids:
-            continue
-        excerpt = _cited_excerpt(item, 520)
-        if not excerpt:
-            continue
-        lines.extend(excerpt)
-        seen_ids.add(item.result_id)
-        selected.append(item)
-        if len(selected) == 6:
-            break
+    """Quote complete, relevant evidence when a draft requires repair."""
+    groups = select_excerpts(query, results, max_sources=6, max_sentences=12, max_chars=3120)
+    lines = [line for group in groups for line in group.lines]
+    by_id = {item.result_id: item for item in results}
+    selected = [by_id[key] for key in dict.fromkeys(group.evidence_id for group in groups)]
 
     if not lines:
         return f"# {title}\n\n## 证据支持的要点\n\n当前没有可用于修复报告的有效证据。", []
@@ -317,36 +288,20 @@ class PlanExecuteReportDriver:
         routing = pipeline.route_cards(cards, outline)
         section_contents: list[SectionContent] = []
         processed_ids: list[str] = []
-        cards_by_id = {card.evidence_id: card for card in cards}
+        query = self.context.resolved_query or self.context.original_query
         for section in outline.sections:
             assigned = routing.get(section.section_id, [])
-            lines: list[str] = []
-            seen_claims: set[str] = set()
-            for evidence_id in assigned:
-                card = cards_by_id[evidence_id]
-                claim = card.claims[0] if card.claims else card.summary
-                claim = self._clean_fallback_claim(claim)
-                fingerprint = re.sub(r"\W+", "", claim).lower()[:160]
-                if not claim or fingerprint in seen_claims:
-                    continue
-                seen_claims.add(fingerprint)
-                lines.append(f"- {claim} [{evidence_id}]")
-                if card.conflict_findings:
-                    conflict = self._clean_fallback_claim(card.conflict_findings[0])
-                    if conflict:
-                        lines.append(f"  - {conflict} [{evidence_id}]")
-                if card.limitations:
-                    limitation = self._clean_fallback_claim(card.limitations[0])
-                    if limitation:
-                        lines.append(f"  - {limitation} [{evidence_id}]")
-                if len(seen_claims) >= 4:
-                    break
+            groups = select_excerpts(
+                query, [evidence_by_id[key] for key in assigned],
+                max_sources=4, max_sentences=4, max_chars=1440,
+            )
+            lines = [line for group in groups for line in group.lines]
             content = "\n".join(lines)
             section_contents.append(SectionContent(
                 section_id=section.section_id,
                 title=section.title,
                 content=content,
-                used_evidence_ids=assigned,
+                used_evidence_ids=list(dict.fromkeys(group.evidence_id for group in groups)),
             ))
             processed_ids.extend(assigned)
         report_parts = [f"# {outline.title}"]
@@ -381,21 +336,6 @@ class PlanExecuteReportDriver:
             },
         )
 
-    @staticmethod
-    def _clean_fallback_claim(value: str, *, limit: int = 360) -> str:
-        """Remove common webpage chrome and Markdown that corrupt report layout."""
-        text = re.sub(r"[`#>*_|]+", " ", str(value or ""))
-        text = re.sub(
-            r"(?i)skip to content|navigation menu|sign in|cookie settings|loading(?:\s+loading)+|"
-            r"documentation index|console\s+log\s+in",
-            " ",
-            text,
-        )
-        text = re.sub(r"\s+", " ", text).strip(" -—:：")
-        if len(text) > limit:
-            text = text[:limit].rstrip() + "…"
-        return text
-
     def _uses_compact_report(self) -> bool:
         plan = self.planner_result.plan_spec if self.planner_result else None
         if plan is None or len(plan.task_graph.nodes) != 1:
@@ -405,55 +345,25 @@ class PlanExecuteReportDriver:
         return len(query) <= 160 and any(marker in query for marker in markers)
 
     def _build_compact_report(self) -> ReportResult:
-        ranked = rank_evidence([result for _, _, _, result in self.evidence_results()])
-        unique: list[RetrievalResult] = []
-        seen: set[str] = set()
-        for item in ranked:
-            if item.result_id not in seen:
-                seen.add(item.result_id)
-                unique.append(item)
-        query = (self.context.resolved_query or self.context.original_query).lower()
-        candidates = unique
-        if "药物" in query or "用药" in query:
-            drug_terms = ("药物", "用药", "阿司匹林", "抗血小板", "抗凝", "溶栓", "尼莫地平")
-            directly_on_topic = [
-                item for item in unique
-                if any(term in f"{item.evidence} {item.metadata.source_id}" for term in drug_terms)
-            ]
-            if directly_on_topic:
-                candidates = directly_on_topic
-        selected: list[RetrievalResult] = []
-        fingerprints: list[set[str]] = []
-        for item in candidates:
-            compact = re.sub(r"\s+", "", str(item.evidence or ""))
-            grams = {compact[index:index + 2] for index in range(max(0, len(compact) - 1))}
-            duplicate = any(
-                grams and prior and len(grams & prior) / min(len(grams), len(prior)) >= 0.6
-                for prior in fingerprints
-            )
-            if duplicate:
-                continue
-            selected.append(item)
-            fingerprints.append(grams)
-            if len(selected) == 3:
-                break
-        lines: list[str] = []
-        for item in selected:
-            lines.extend(_cited_excerpt(item, 420))
+        results = [result for _, _, _, result in self.evidence_results()]
+        query = self.context.resolved_query or self.context.original_query
+        groups = select_excerpts(query, results)
+        selected_ids = list(dict.fromkeys(group.evidence_id for group in groups))
+        lines = [line for group in groups for line in group.lines]
         if not lines:
-            lines.append("当前私有库没有检索到可直接支持该问题的证据。")
+            lines.append("当前材料中未找到可直接回答该问题的完整证据。")
         body = "\n".join(lines)
         limitation = "以上仅摘录本次检索到的部分材料，无法覆盖全部细节。"
         final_report = f"# 研究报告\n\n## 证据支持的要点\n\n{body}\n\n## 局限\n\n{limitation}"
         outline = ReportOutline(
             report_type="short_answer",
             title="研究报告",
-            sections=[SectionOutline(section_id="evidence_points", title="证据支持的要点", summary="基于库内证据的紧凑回答", evidence_ids=[item.result_id for item in selected], estimated_words=300)],
+            sections=[SectionOutline(section_id="evidence_points", title="证据支持的要点", summary="基于库内证据的紧凑回答", evidence_ids=selected_ids, estimated_words=300)],
             total_estimated_words=300,
         )
         section = SectionContent(
             section_id="evidence_points", title="证据支持的要点", content=body,
-            used_evidence_ids=[item.result_id for item in selected],
+            used_evidence_ids=selected_ids,
         )
         self.state.response = final_report
         return ReportResult(
@@ -476,7 +386,9 @@ class PlanExecuteReportDriver:
                 report = verified_report
                 selected = [item for item in all_evidence if f"[{item.result_id}]" in report]
             else:
-                report, selected = _evidence_only_report(all_evidence)
+                report, selected = _evidence_only_report(
+                    all_evidence, query=self.context.resolved_query or self.context.original_query,
+                )
             if not selected:
                 return False
             try:
@@ -758,7 +670,9 @@ class DeepResearchDriver:
         if verified_report:
             self._report = verified_report
         elif set(failures) & {"citation_integrity", "report_consistency"}:
-            self._report, selected = _evidence_only_report(self.results)
+            self._report, selected = _evidence_only_report(
+                self.results, query=self.context.resolved_query or self.context.original_query,
+            )
             if not selected:
                 return False
         if "source_diversity" in failures and "局限" not in self._report:

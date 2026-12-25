@@ -17,6 +17,13 @@ class EvidenceLedger:
     def __init__(self, repository: Optional[EvidenceRepository] = None):
         self._repository = repository
 
+    @staticmethod
+    def id_for(run_id: str, result: RetrievalResult) -> str:
+        """Compute the final citation ID without mutating a provider result."""
+        digest = result.metadata.content_hash or hashlib.sha256(str(result.evidence).encode("utf-8")).hexdigest()
+        identity = f"{run_id}:{SourceMode(result.source_mode).value}:{result.metadata.source_id}:{digest}"
+        return "ev_" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
+
     def assign(
         self,
         *,
@@ -34,11 +41,9 @@ class EvidenceLedger:
             # Bind the exact excerpt separately without changing stable evidence IDs.
             excerpt_hash = hashlib.sha256(str(result.evidence).encode("utf-8")).hexdigest()
             digest = result.metadata.content_hash or excerpt_hash
-            evidence_id = "ev_" + hashlib.sha256(
-                f"{run_id}:{mode.value}:{source_id}:{digest}".encode("utf-8")
-            ).hexdigest()[:24]
-            result.result_id = evidence_id
             result.metadata.content_hash = digest
+            evidence_id = self.id_for(run_id, result)
+            result.result_id = evidence_id
             result.metadata.extra.update({
                 "run_id": run_id,
                 "task_id": task_id,
