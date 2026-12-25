@@ -41,6 +41,7 @@ class EvidenceCard(BaseModel):
 class EvidenceDigest(BaseModel):
     digest_id: str
     evidence_ids: list[str]
+    visible_evidence_ids: list[str] = Field(default_factory=list)
     summary: str
     token_count: int
     level: int = 1
@@ -150,17 +151,22 @@ class EvidenceCardPipeline:
         """Return one bounded set of inputs; recursively digest only on overflow."""
         if not cards:
             return [], []
-        direct_tokens = sum(card.token_count for card in cards)
+        direct_tokens = count_tokens("\n".join(f"[{card.evidence_id}] {card.summary}" for card in cards))
         if direct_tokens <= self.section_token_budget and len(cards) <= self.max_cards_per_section_call:
-            return [self._card_result(card) for card in cards], []
+            return [self._card_result(card) for card in cards if card.summary.strip()], []
 
         digests = self._digest_level(cards, level=1)
         while (
-            sum(item.token_count for item in digests) > self.section_token_budget
+            count_tokens("\n".join(item.summary for item in digests)) > self.section_token_budget
             or len(digests) > self.max_cards_per_section_call
         ):
-            digests = self._digest_digest_level(digests)
-        return [self._digest_result(item, cards) for item in digests], digests
+            # Adjacent large digests may never fit into one input batch. The
+            # next level must reduce the count even for a one-entry call.
+            reduced = self._digest_digest_level(digests)
+            if len(reduced) >= len(digests):
+                reduced = [self._merge_digests(digests, index=0)]
+            digests = reduced
+        return [self._digest_result(item, cards) for item in digests if item.summary], digests
 
     @staticmethod
     def coverage(cards: list[EvidenceCard], routes: dict[str, list[str]], processed_ids: Iterable[str], annex_ids: Iterable[str]) -> dict[str, Any]:
@@ -264,37 +270,45 @@ class EvidenceCardPipeline:
             current_tokens += digest.token_count
         if current:
             batches.append(current)
-        output: list[EvidenceDigest] = []
-        for index, batch in enumerate(batches):
-            ids = [item for digest in batch for item in digest.evidence_ids]
-            text = "\n".join(digest.summary for digest in batch)
-            summary = self._truncate_tokens(text, self.digest_max_tokens)
-            output.append(EvidenceDigest(
-                digest_id=f"digest_l{max(item.level for item in batch) + 1}_{index}",
-                evidence_ids=ids,
-                summary=summary,
-                token_count=count_tokens(summary),
-                level=max(item.level for item in batch) + 1,
-            ))
-        return output
+        return [self._merge_digests(batch, index) for index, batch in enumerate(batches)]
+
+    def _bounded_digest(self, ids: list[str], lines: Iterable[str], index: int, level: int) -> EvidenceDigest:
+        # Keep each source's claim and its qualifications together. A clipped
+        # line cannot be treated as evidence or counted as visible to the writer.
+        limit = min(self.digest_max_tokens, self.section_token_budget)
+        summary = ""
+        visible = []
+        for line in lines:
+            key, sep, body = line.partition("] ")
+            if not sep or not body.strip() or key[1:] not in ids:
+                continue
+            candidate = f"{summary}\n{line}" if summary else line
+            if count_tokens(candidate) <= limit:
+                summary = candidate
+                visible.append(key[1:])
+        return EvidenceDigest(
+            digest_id=f"digest_l{level}_{index}", evidence_ids=ids,
+            visible_evidence_ids=list(dict.fromkeys(visible)), summary=summary,
+            token_count=count_tokens(summary), level=level,
+        )
+
+    def _merge_digests(self, batch: list[EvidenceDigest], index: int) -> EvidenceDigest:
+        ids = [key for digest in batch for key in digest.evidence_ids]
+        lines = (line for digest in batch for line in digest.summary.splitlines())
+        return self._bounded_digest(ids, lines, index, max(item.level for item in batch) + 1)
 
     def _cards_digest(self, cards: list[EvidenceCard], *, index: int, level: int) -> EvidenceDigest:
+        from deepresearch_agent.harness.report_evidence import sentence_groups
+
         lines = []
         for card in cards:
-            claim = card.claims[0] if card.claims else card.summary
-            lines.append(f"[{card.evidence_id}] {CITATION.sub('', claim)}")
-            if card.conflict_findings:
-                lines.append(f"[{card.evidence_id}] 冲突/不一致: {CITATION.sub('', '; '.join(card.conflict_findings))}")
-            if card.limitations:
-                lines.append(f"[{card.evidence_id}] 局限/不确定性: {CITATION.sub('', '; '.join(card.limitations))}")
-        summary = self._truncate_tokens("\n".join(lines), self.digest_max_tokens)
-        return EvidenceDigest(
-            digest_id=f"digest_l{level}_{index}",
-            evidence_ids=[card.evidence_id for card in cards],
-            summary=summary,
-            token_count=count_tokens(summary),
-            level=level,
-        )
+            first = next(sentence_groups(card.summary, keep_stops=True), ())
+            facts = dict.fromkeys([*first, *card.conflict_findings, *card.limitations])
+            if not first or any(text.endswith("…") for text in facts):
+                continue
+            body = CITATION.sub("", " ".join(facts)).replace("\n", " ").strip()
+            lines.append(f"[{card.evidence_id}] {body}")
+        return self._bounded_digest([card.evidence_id for card in cards], lines, index, level)
 
     @staticmethod
     def _card_result(card: EvidenceCard) -> RetrievalResult:
@@ -321,16 +335,16 @@ class EvidenceCardPipeline:
 
     @staticmethod
     def _digest_result(digest: EvidenceDigest, cards: list[EvidenceCard]) -> RetrievalResult:
-        first = next(card for card in cards if card.evidence_id in digest.evidence_ids)
+        first = next(card for card in cards if card.evidence_id in digest.visible_evidence_ids)
         return RetrievalResult(
             result_id=digest.digest_id,
             granularity="Chunk",
             evidence=digest.summary,
             metadata={
                 "source_id": first.source_id,
-                "extra": {"report_input": "digest", "digest_evidence_ids": digest.evidence_ids},
+                "extra": {"report_input": "digest", "digest_evidence_ids": digest.visible_evidence_ids},
                 "source_type": "webpage" if first.source_mode == "web" else "chunk",
-                "title": f"Evidence Digest ({len(digest.evidence_ids)} items)",
+                "title": f"Evidence Digest ({len(digest.visible_evidence_ids)} items)",
                 "url": first.url,
                 "domain": first.domain,
                 "content_hash": hashlib.sha256("|".join(digest.evidence_ids).encode()).hexdigest(),
@@ -379,14 +393,16 @@ class EvidenceCardPipeline:
     def _truncate_tokens(text: str, limit: int) -> str:
         if count_tokens(text) <= limit:
             return text
-        low, high = 0, len(text)
-        while low < high:
-            middle = (low + high + 1) // 2
-            if count_tokens(text[:middle]) <= limit:
-                low = middle
-            else:
-                high = middle - 1
-        return text[:low].rstrip() + "…"
+        # Keep whole statements. The old binary slice could expose a
+        # half-written number and add an ellipsis beyond the token budget.
+        from deepresearch_agent.harness.report_evidence import sentence_groups
+
+        summary = ""
+        for group in sentence_groups(text, keep_stops=True):
+            candidate = " ".join([summary, *group]).strip()
+            if count_tokens(candidate) <= limit:
+                summary = candidate
+        return summary
 
     @staticmethod
     def _cluster_key(text: str) -> str:

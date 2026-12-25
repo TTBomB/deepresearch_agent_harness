@@ -302,6 +302,7 @@ class PlanExecuteReportDriver:
                 title=section.title,
                 content=content,
                 used_evidence_ids=list(dict.fromkeys(group.evidence_id for group in groups)),
+                processed_evidence_ids=list(assigned),
             ))
             processed_ids.extend(assigned)
         report_parts = [f"# {outline.title}"]
@@ -414,7 +415,7 @@ class PlanExecuteReportDriver:
             processed_ids = [
                 evidence_id
                 for section in self.report_result.sections
-                for evidence_id in section.used_evidence_ids
+                for evidence_id in section.processed_evidence_ids or section.used_evidence_ids
             ]
             index_ids = [card.evidence_id for card in cards]
             coverage = EvidenceCardPipeline.coverage(

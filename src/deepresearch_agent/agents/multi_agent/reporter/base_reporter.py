@@ -94,7 +94,8 @@ class SectionContent(BaseModel):
     section_id: str = Field(description="章节ID")
     title: str = Field(description="章节标题")
     content: str = Field(description="章节内容（Markdown）")
-    used_evidence_ids: List[str] = Field(default_factory=list, description="引用的证据ID")
+    used_evidence_ids: List[str] = Field(default_factory=list, description="写作时可见的证据ID")
+    processed_evidence_ids: List[str] = Field(default_factory=list, description="参与筛选或摘要的全部证据ID")
 
 
 class ReportResult(BaseModel):
@@ -260,7 +261,7 @@ class BaseReporter:
 
         section_cache_index = self._build_section_cache_index(cached_payload)
         section_cache_index.update(self._load_section_checkpoints(report_id, outline))
-        section_contents, used_evidence_ids, evidence_digests = self._generate_sections_from_cards(
+        section_contents, processed_ids, evidence_digests = self._generate_sections_from_cards(
             report_id=report_id,
             outline=outline,
             cards=evidence_cards,
@@ -273,7 +274,7 @@ class BaseReporter:
         # the user-facing Markdown report.
         _, annex_ids = self._evidence_card_pipeline.annex(evidence_cards)
         coverage = self._evidence_card_pipeline.coverage(
-            evidence_cards, routing, used_evidence_ids, annex_ids,
+            evidence_cards, routing, processed_ids, annex_ids,
         )
         consistency_result = ConsistencyCheckResult(
             is_consistent=bool(final_report.strip() and not has_internal_material(final_report)),
@@ -281,12 +282,14 @@ class BaseReporter:
             raw_response="deterministic full Evidence Card coverage check",
         )
 
-        references = self._format_references(evidence_map, used_evidence_ids)
+        visible_ids = [key for section in section_contents for key in section.used_evidence_ids]
+        references = self._format_references(evidence_map, visible_ids)
         report_model_calls = expected_report_calls
         report_metrics = {
             "evidence_count": len(evidence_map),
             "evidence_card_count": len(evidence_cards),
             "evidence_card_cache_hits": card_cache_hits,
+            "visible_evidence_count": len(set(visible_ids)),
             "section_count": len(outline.sections),
             "model_calls": report_model_calls,
             "max_model_calls": self.config.max_report_model_calls,
@@ -429,7 +432,7 @@ class BaseReporter:
             if not content_hash:
                 continue
             payload = self._cache_manager.get(
-                f"evidence-card:v1:{content_hash}", skip_validation=True,
+                f"evidence-card:v2:{self.config.evidence_card_max_tokens}:{content_hash}", skip_validation=True,
             )
             if isinstance(payload, dict):
                 cached[str(content_hash)] = payload
@@ -440,7 +443,7 @@ class BaseReporter:
             return
         for card in cards:
             self._cache_manager.set(
-                f"evidence-card:v1:{card.content_hash}",
+                f"evidence-card:v2:{self.config.evidence_card_max_tokens}:{card.content_hash}",
                 card.model_dump(mode="json"),
             )
 
@@ -463,11 +466,13 @@ class BaseReporter:
             assigned_ids = [item for item in section.evidence_ids if item in cards_by_id]
             assigned_cards = [cards_by_id[item] for item in assigned_ids]
             cached_section = section_cache_index.get(section.section_id)
-            if cached_section and self._can_reuse_section(
+            visible_ids = []
+            if cached_section and cached_section.get("processed_evidence_ids") == assigned_ids and self._can_reuse_section(
                 section,
                 cached_section,
                 evidence_fingerprint,
             ):
+                visible_ids = list(cached_section["used_evidence_ids"])
                 content = self._sanitize_section_text(section.title, cached_section["content"])
             elif not assigned_cards:
                 content = "当前章节没有被路由到直接相关的 Evidence Card。"
@@ -491,6 +496,7 @@ class BaseReporter:
                     fallback_evidence_ids=list(prompt_map),
                 )
                 content = self._sanitize_section_text(section.title, draft.content)
+                visible_ids = list(dict.fromkeys(draft.used_evidence_ids))
                 # Only the final report has the ledger text needed for matching.
                 # Section routing alone cannot establish that a source supports a claim.
             section_contents.append(
@@ -498,7 +504,8 @@ class BaseReporter:
                     section_id=section.section_id,
                     title=section.title,
                     content=content,
-                    used_evidence_ids=assigned_ids,
+                    used_evidence_ids=visible_ids,
+                    processed_evidence_ids=assigned_ids,
                 )
             )
             self._save_stage_checkpoint(
@@ -509,7 +516,8 @@ class BaseReporter:
                     "title": section.title,
                     "summary": section.summary,
                     "content": content,
-                    "used_evidence_ids": assigned_ids,
+                    "used_evidence_ids": visible_ids,
+                    "processed_evidence_ids": assigned_ids,
                     "evidence_fingerprint": {
                         evidence_id: evidence_fingerprint.get(evidence_id)
                         for evidence_id in assigned_ids
@@ -961,6 +969,10 @@ class BaseReporter:
         fingerprint: Dict[str, str] = {}
         for rid, result in evidence_map.items():
             payload = {
+                "card_inputs": [2, self.config.evidence_card_max_tokens, self.config.section_evidence_budget,
+                                self.config.batch_budget_ratio, self.config.batch_digest_max_tokens,
+                                self.config.section_writer.max_evidence_per_call],
+                "text": str(result.evidence),
                 "granularity": result.granularity,
                 "source": result.source,
                 "score": result.score,
@@ -1026,7 +1038,7 @@ class BaseReporter:
         if cached_section.get("summary") != section.summary:
             return False
         cached_fp: Dict[str, str] = cached_section.get("evidence_fingerprint", {})  # type: ignore[assignment]
-        for evidence_id in cached_section.get("used_evidence_ids", []):
+        for evidence_id in cached_section.get("processed_evidence_ids") or cached_section.get("used_evidence_ids", []):
             if evidence_fingerprint.get(evidence_id) != cached_fp.get(evidence_id):
                 return False
         return True
@@ -1054,9 +1066,10 @@ class BaseReporter:
                     "summary": summary,
                     "content": section.content,
                     "used_evidence_ids": list(section.used_evidence_ids),
+                    "processed_evidence_ids": list(section.processed_evidence_ids),
                     "evidence_fingerprint": {
                         eid: evidence_fingerprint.get(eid)
-                        for eid in section.used_evidence_ids
+                        for eid in section.processed_evidence_ids or section.used_evidence_ids
                         if eid in evidence_fingerprint
                     },
                 }
@@ -1094,6 +1107,7 @@ class BaseReporter:
                 title=item.get("title", ""),
                 content=item.get("content", ""),
                 used_evidence_ids=list(item.get("used_evidence_ids", [])),
+                processed_evidence_ids=list(item.get("processed_evidence_ids", [])),
             )
             for item in payload.get("sections", [])
             if isinstance(item, dict)

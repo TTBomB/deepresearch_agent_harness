@@ -52,7 +52,7 @@ def _terms(text: str) -> set[str]:
     return words
 
 
-def _groups(text: str):
+def sentence_groups(text: str, *, keep_stops: bool = False):
     """Never crop a sentence to fit, or detach an immediately following exception."""
     fence = None
     for line in text.splitlines():
@@ -82,7 +82,7 @@ def _groups(text: str):
                 group = []
                 continue
             if not attached or group:
-                group.append(sentence)
+                group.append(sentence + raw[-1] if keep_stops else sentence)
         if group:
             yield tuple(group)
 
@@ -101,7 +101,7 @@ def select_excerpts(query: str, results: list[RetrievalResult], *, max_sources: 
         if key in seen_ids or not CITATION.fullmatch(f"[{key}]"):
             continue
         seen_ids.add(key)
-        for sentences in _groups(EvidenceLedger.verification_text(item.evidence)):
+        for sentences in sentence_groups(EvidenceLedger.verification_text(item.evidence)):
             text = " ".join(sentences)
             dates = set(_YEAR.findall(text))
             if years and dates and not dates & years:
