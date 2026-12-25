@@ -84,6 +84,12 @@ class BudgetManager:
             self.usage.tavily_calls += count
         self.assert_available()
 
+    def observe_execution(self, calls: dict[str, str], reported_tokens: int) -> None:
+        """Reconcile all counters before enforcing any limit on a finished batch."""
+        self.usage.tool_calls = max(self.usage.tool_calls, len(calls))
+        self.usage.tavily_calls = max(self.usage.tavily_calls, sum(mode == "web" for mode in calls.values()))
+        self.observe_tokens(reported_tokens)
+
     def observe_plan_tasks(self, count: int) -> None:
         self.usage.plan_tasks = max(0, count)
         self.assert_available()

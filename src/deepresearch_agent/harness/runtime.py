@@ -159,6 +159,9 @@ class HarnessRuntime:
                 })
                 await self._transition(context, RunStatus.PLANNING)
             budget = BudgetManager(context.budget_limits, context.budget_usage)
+            # Driver deltas span this process only, including any further replans.
+            prior_requests = budget.usage.provider_requests
+            prior_hits = budget.usage.provider_cache_hits
             # A checkpoint and its relational side effects are normally written
             # in order, but a process can stop between those commits. Replaying
             # these idempotent persistence steps reconstructs missing rows from
@@ -180,6 +183,7 @@ class HarnessRuntime:
                 if context.status in {RunStatus.PLANNING, RunStatus.REPLANNING}:
                     failures = list(context.workflow_state.get("verification_failures", []))
                     await self._run_with_heartbeat(context, budget, driver.plan(failures or None))
+                    context.execution_phase = None
                     context.plan_version += 1
                     context.workflow_state = driver.snapshot()
                     plan_extra: dict[str, Any] = {}
@@ -202,26 +206,33 @@ class HarnessRuntime:
 
                 elif context.status in {RunStatus.EXECUTING, RunStatus.RETRYING}:
                     await self._assert_not_cancelled(context)
-                    try:
-                        await self._run_with_heartbeat(context, budget, driver.execute())
-                    except Exception as exc:
-                        decision = classify_exception(exc)
-                        if decision.action == "retry_same":
+                    if context.execution_phase != "results_ready":
+                        try:
+                            await self._run_with_heartbeat(context, budget, driver.execute())
+                        except Exception as exc:
+                            decision = classify_exception(exc)
+                            if decision.action != "retry_same":
+                                raise
                             budget.consume_retry()
                             context.budget_usage = budget.usage
                             if context.status is not RunStatus.RETRYING:
                                 await self._transition(context, RunStatus.RETRYING, event_type="run.retrying", error_code=decision.reason, error_message=str(exc))
                             await self._transition(context, RunStatus.EXECUTING, event_type="run.retry_resumed")
                             continue
-                        raise
-                    await self._assert_not_cancelled(context)
-                    # 执行阶段已产出答案：先把 driver 快照落盘，再做副作用落库。
-                    # 这样崩溃发生在落库/覆盖检查/验证阶段时，恢复能直接从快照继续，
-                    # 不必重新跑一遍（也就不会重复请求 provider）。
-                    context.workflow_state = driver.snapshot()
-                    context.budget_usage = budget.usage
-                    await self.checkpoints.save(context, "executing")
+                        await self._assert_not_cancelled(context)
+                        if hasattr(driver, "provider_stats"):
+                            stats = driver.provider_stats()
+                            budget.observe_provider_stats(
+                                requests=prior_requests + stats.get("requests", 0),
+                                cache_hits=prior_hits + stats.get("cache_hits", 0),
+                            )
+                        context.workflow_state = driver.snapshot()
+                        context.budget_usage = budget.usage
+                        context.execution_phase = "results_ready"
+                        await self.checkpoints.save(context, "executing")
+                    # An early restart still owes both persistence and coverage checks.
                     await self._persist_execution(context, driver, budget)
+                    context.execution_phase = "persisted"
                     context.workflow_state = driver.snapshot()
                     context.budget_usage = budget.usage
                     persisted_evidence = await self.evidence_repository.list_for_run(run_id)
@@ -261,7 +272,6 @@ class HarnessRuntime:
                                     "failures": failures,
                                 },
                             )
-                            await self.checkpoints.save(context, "replanning")
                             continue
 
                         source_hint = (
@@ -478,7 +488,13 @@ class HarnessRuntime:
         if restored is not None:
             persisted_status = None if run.status == "pausing" else RunStatus(run.status)
             if persisted_status is RunStatus.INTERRUPTED:
-                restored.resume_from_status = self._safe_stage_after(restored.status)
+                if restored.status is RunStatus.EXECUTING and restored.execution_phase == "results_ready":
+                    restored.resume_from_status = RunStatus.EXECUTING
+                elif restored.status is RunStatus.REPLANNING and restored.execution_phase == "persisted":
+                    # The replan is reserved but the new plan isn't saved yet.
+                    restored.resume_from_status = RunStatus.REPLANNING
+                else:
+                    restored.resume_from_status = self._safe_stage_after(restored.status)
                 restored.status = RunStatus.INTERRUPTED
             elif persisted_status is RunStatus.PAUSED:
                 restored.status = RunStatus.PAUSED
@@ -536,6 +552,10 @@ class HarnessRuntime:
         self.state_machine.validate(context.status, target)
         context.status = target
         self._attach_prefix_usage(context)
+        if target is RunStatus.REPLANNING and event_type == "plan.replanning":
+            # Save the outstanding work with its charge, before flushing the
+            # incremented replan counter onto the Run row.
+            await self.checkpoints.save(context, "replanning")
         current_stage = (
             context.resume_from_status.value
             if target is RunStatus.PAUSED and context.resume_from_status is not None
@@ -596,73 +616,74 @@ class HarnessRuntime:
 
     async def _persist_execution(self, context: RunContext, driver: Any, budget: BudgetManager) -> None:
         seen_calls: set[str] = set()
-        live_events = await self.events.repository.list_after(context.run_id)
+        live_events = await self.events.repository.execution_events(context.run_id)
         live_task_ids = {
             str(json.loads(item.payload_json or "{}").get("task_id", ""))
             for item in live_events if item.event_type in {"task.completed", "task.failed"}
         }
-        live_tool_ids = {
-            str(json.loads(item.payload_json or "{}").get("tool_call_id", ""))
+        live_tools = {
+            payload["tool_call_id"]: payload.get("source_mode", context.source_mode.value)
             for item in live_events if item.event_type in {"tool.completed", "tool.failed"}
+            if (payload := json.loads(item.payload_json or "{}")).get("tool_call_id")
         }
-        published_evidence_ids = {item.evidence_id for item in await self.evidence_repository.list_for_run(context.run_id)}
+        published_evidence_ids = {
+            json.loads(item.payload_json)["evidence_id"]
+            for item in live_events if item.event_type == "evidence.added"
+        }
+        # The tool row may have committed before its event, evidence or usage.
+        finalized = (
+            await self.trajectory.finalized_tool_calls(context.run_id)
+            if self.trajectory else live_tools.copy()
+        )
+        # Tool result_ids and report citations must point at the same stable IDs.
+        assigned = []
+        for task_id, tool_call_id, provider, result in driver.evidence_results():
+            assigned.extend(self.evidence_ledger.assign(
+                run_id=context.run_id, task_id=task_id, tool_call_id=tool_call_id,
+                provider=str(provider), results=[result],
+            ))
         records = driver.execution_records()
         reported_tokens = sum(
             self._token_usage_total(record.metadata.token_usage)
             for record in records
         )
-        if reported_tokens:
-            budget.observe_tokens(reported_tokens)
-        # 预算耗尽不应吞掉本轮已抓到的证据：先记下异常，等证据落库后再抛出。
-        pending_budget_error: BudgetExceeded | None = None
         for record in records:
             if record.task_id not in live_task_ids:
                 await self.events.publish(context.run_id, "task.completed", stage="executing", payload={"task_id": record.task_id, "evidence_count": len(record.evidence)})
+                live_task_ids.add(record.task_id)
             for call in record.tool_calls:
                 if call.tool_call_id in seen_calls:
                     continue
                 seen_calls.add(call.tool_call_id)
-                existing = await self.trajectory.get_tool_call(call.tool_call_id) if self.trajectory else None
-                if existing is not None and existing.status == "completed":
-                    continue
-                try:
-                    budget.consume_tool(tavily=call.source_mode == "web")
-                except BudgetExceeded as exc:
-                    pending_budget_error = pending_budget_error or exc
-                if self.trajectory:
-                    await self.trajectory.prepare_tool_call(tool_call_id=call.tool_call_id, run_id=context.run_id, task_id=record.task_id, tool_name=call.tool_name, source_mode=context.source_mode.value, args=call.args)
+                if self.trajectory and call.tool_call_id not in finalized:
+                    await self.trajectory.prepare_tool_call(
+                        tool_call_id=call.tool_call_id, run_id=context.run_id, task_id=record.task_id,
+                        tool_name=call.tool_name, source_mode=call.source_mode, args=call.args,
+                    )
                     await self.trajectory.complete_tool_call(call.tool_call_id, result=call.result, error_code="TOOL_FAILED" if call.status == "failed" else None)
-                tool_payload: dict[str, Any] = {"task_id": record.task_id, "tool_call_id": call.tool_call_id, "tool_name": call.tool_name}
+                finalized[call.tool_call_id] = call.source_mode
+                tool_payload: dict[str, Any] = {
+                    "task_id": record.task_id, "tool_call_id": call.tool_call_id,
+                    "tool_name": call.tool_name, "source_mode": call.source_mode,
+                }
                 if isinstance(call.args, dict) and call.args.get("query"):
                     tool_payload["query"] = str(call.args["query"])[:300]
                 if isinstance(call.result, dict):
                     tool_payload["result_count"] = len(call.result.get("result_ids", []) or [])
                 if not tool_payload.get("result_count") and record.evidence:
                     tool_payload["result_count"] = len(record.evidence)
-                if call.tool_call_id not in live_tool_ids:
+                if call.tool_call_id not in live_tools:
                     await self.events.publish(context.run_id, "tool.completed" if call.status != "failed" else "tool.failed", stage="executing", payload=tool_payload)
 
-        for task_id, tool_call_id, provider, result in driver.evidence_results():
-            saved = await self.evidence_ledger.record_results(run_id=context.run_id, task_id=task_id, tool_call_id=tool_call_id, provider=str(provider), results=[result])
-            for item in saved:
-                if item.evidence_id in published_evidence_ids:
-                    continue
-                published_evidence_ids.add(item.evidence_id)
-                await self.events.publish(context.run_id, "evidence.added", stage="executing", payload={"task_id": task_id, "evidence_id": item.evidence_id, "source_mode": item.source_mode.value})
+        for item in await self.evidence_ledger.persist_assigned(assigned):
+            if item.evidence_id in published_evidence_ids:
+                continue
+            published_evidence_ids.add(item.evidence_id)
+            await self.events.publish(context.run_id, "evidence.added", stage="executing", payload={"task_id": item.task_id, "evidence_id": item.evidence_id, "source_mode": item.source_mode.value})
 
-        # provider 级计量：区分“逻辑工具调用”与“真实检索请求/缓存命中”，
-        # 用于崩溃恢复后核对是否重复打了外部 API。
-        stats = driver.provider_stats() if hasattr(driver, "provider_stats") else {}
-        if isinstance(stats, dict) and stats:
-            budget.observe_provider_stats(
-                requests=int(stats.get("requests", 0)),
-                cache_hits=int(stats.get("cache_hits", 0)),
-            )
-            context.budget_usage = budget.usage
-
-        # 证据与计量都已落库，此时再把预算异常抛出去（由上层转成 budget_exhausted）。
-        if pending_budget_error is not None:
-            raise pending_budget_error
+        # Replaying partial writes must neither lose charges nor charge again.
+        # Enforce limits after preserving all evidence from the finished batch.
+        budget.observe_execution(finalized, reported_tokens)
 
     @staticmethod
     def _token_usage_total(usage: dict[str, Any] | None) -> int:

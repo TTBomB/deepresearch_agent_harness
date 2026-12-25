@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -21,6 +21,8 @@ class RunContext(BaseModel):
     resolved_query: Optional[str] = None
     plan_version: int = 0
     checkpoint_version: int = 0
+    # Both cuts retain stage="executing" for existing checkpoint readers.
+    execution_phase: Literal["results_ready", "persisted"] | None = None
     config_snapshot: Dict[str, Any] = Field(default_factory=dict)
     model_snapshot: Dict[str, Any] = Field(default_factory=dict)
     budget_limits: BudgetLimits = Field(default_factory=BudgetLimits)

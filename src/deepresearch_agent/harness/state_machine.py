@@ -24,7 +24,7 @@ class StateMachine:
         RunStatus.REPLANNING: {RunStatus.EXECUTING, RunStatus.PAUSED, RunStatus.NEEDS_USER_INPUT, RunStatus.CANCELLING, RunStatus.INTERRUPTED, RunStatus.FAILED, RunStatus.BUDGET_EXHAUSTED},
         RunStatus.CANCELLING: {RunStatus.CANCELLED},
         RunStatus.INTERRUPTED: {
-            RunStatus.QUEUED, RunStatus.PLANNING, RunStatus.EXECUTING,
+            RunStatus.QUEUED, RunStatus.PLANNING, RunStatus.REPLANNING, RunStatus.EXECUTING,
             RunStatus.REPORTING, RunStatus.VERIFYING, RunStatus.FAILED,
         },
         RunStatus.PAUSED: {

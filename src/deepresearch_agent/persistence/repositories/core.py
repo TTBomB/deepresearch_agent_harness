@@ -435,6 +435,15 @@ class EventRepository:
             await session.flush()
         return model
 
+    async def execution_events(self, run_id: str) -> list[RunEventModel]:
+        """Replay needs all published identities, including those after the first SSE page."""
+        async with self.database.sessions() as session:
+            query = select(RunEventModel).where(
+                RunEventModel.run_id == run_id,
+                RunEventModel.event_type.in_(("task.completed", "task.failed", "tool.completed", "tool.failed", "evidence.added")),
+            )
+            return list((await session.scalars(query)).all())
+
     async def list_after(self, run_id: str, *, after_event_id: int = 0, limit: int = 500) -> list[RunEventModel]:
         async with self.database.sessions() as session:
             result = await session.execute(select(RunEventModel).where(RunEventModel.run_id == run_id, RunEventModel.event_id > after_event_id).order_by(RunEventModel.event_id).limit(max(1, min(limit, 1000))))

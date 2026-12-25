@@ -65,6 +65,15 @@ class PlanTaskToolRepository:
         async with self.database.sessions() as session:
             return await session.get(ToolCallModel, tool_call_id)
 
+    async def finalized_tool_calls(self, run_id: str) -> dict[str, str]:
+        """Count completed and failed calls once. A prepared row still needs its result."""
+        async with self.database.sessions() as session:
+            query = select(ToolCallModel.tool_call_id, ToolCallModel.source_mode).where(
+                ToolCallModel.run_id == run_id,
+                ToolCallModel.status.in_(("completed", "failed")),
+            )
+            return dict((await session.execute(query)).all())
+
 
 class CheckpointRepository:
     def __init__(self, database: Database):

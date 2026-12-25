@@ -71,6 +71,9 @@ class EvidenceLedger:
             run_id=run_id, task_id=task_id, tool_call_id=tool_call_id,
             provider=provider, results=results,
         )
+        return await self.persist_assigned(assigned)
+
+    async def persist_assigned(self, assigned: list[tuple[RetrievalResult, EvidenceData]]) -> list[EvidenceData]:
         saved = [data for _, data in assigned]
         if self._repository is None:
             return saved
