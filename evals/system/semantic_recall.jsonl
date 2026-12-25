@@ -1,0 +1,24 @@
+{"id":"library","group":"paraphrase","source":"图书馆将在周五公布展览安排。闭馆后，读者可把借阅的书籍投入门外的还书箱。","positive":"图书馆关门后仍可在室外归还图书。","negative":"闭馆后读者仍可进入图书馆借书。"}
+{"id":"shuttle","group":"cross_language","source":"The resort reception is open daily. A complimentary shuttle takes hotel guests to the airport.","positive":"住店旅客可以免费乘车去机场。","negative":"酒店要求住客付费乘坐机场班车。"}
+{"id":"export","group":"paraphrase","source":"系统支持按月份查询报表。只有管理员有权将报表导出为文件。","positive":"导出报表需要管理员权限。","negative":"普通访客也能导出报表。"}
+{"id":"bridge","group":"cross_language","source":"东桥的维修期间禁止机动车通行。行人仍然可以从东桥步行通过。","positive":"Pedestrians can still cross the East Bridge during repairs.","negative":"Cars may use the East Bridge during repairs."}
+{"id":"bikes","group":"numeric","source":"本市共有12条骑行路线。租用共享单车的前30分钟免收费用。","positive":"共享单车骑行30分钟以内免费。","negative":"租用共享单车的前60分钟免费。"}
+{"id":"gallery","group":"paraphrase","source":"Visitors can buy postcards at reception. Entry to the gallery is free for children.","positive":"Children do not have to pay to visit the gallery.","negative":"All adults may enter the gallery free of charge."}
+{"id":"bakery","group":"cross_language","source":"菜单在店门口张贴。本店所有面包均在当天烘焙。","positive":"The bakery bakes all its bread on the day it is sold.","negative":"The bakery freezes all bread for a week before selling it."}
+{"id":"trains","group":"numeric","source":"The express train runs every 15 minutes. The journey from the airport to downtown takes 40 minutes.","positive":"It takes 40 minutes to get downtown from the airport by train.","negative":"It takes 15 minutes to reach downtown from the airport."}
+{"id":"power","group":"paraphrase","source":"本季度南厂扩大了产能。与上季度相比，南厂的耗电量有所下降。","positive":"南厂本季度用电量比上季度少。","negative":"南厂本季度产能下降。"}
+{"id":"tickets","group":"cross_language","source":"Ticket sales begin on Monday. Every concert ticket includes a seat reservation.","positive":"每张音乐会门票都含有预留座位。","negative":"音乐会门票均不包含预留座位。"}
+{"id":"returns","group":"paraphrase","source":"The shop accepts returns by mail. A receipt is required for a refund.","positive":"Customers must show proof of purchase to get their money back.","negative":"Customers can receive refunds without proof of purchase."}
+{"id":"funding","group":"numeric","source":"星河基金2024年资助了18个科研项目。星河基金2025年资助了24个科研项目。","positive":"星河基金在2025年支持了24个科研项目。","negative":"星河基金2025年资助了18个科研项目。"}
+{"id":"kayak","group":"paraphrase","source":"湖边开放皮划艇租赁。参加者下水前必须穿好救生衣。","positive":"划皮划艇的人在入水之前需要穿救生衣。","negative":"皮划艇参加者可以不穿救生衣下水。"}
+{"id":"meeting","group":"cross_language","source":"海滨会议中心的开放时间不变。原定周二的研讨会推迟到周四举行。","positive":"The seminar was moved from Tuesday to Thursday.","negative":"The seminar was moved from Thursday to Tuesday."}
+{"id":"wind","group":"numeric","source":"北区发电量同比增加6%。北区风力发电成本同比下降9%。","positive":"北区风电成本较上年同期降低9%。","negative":"北区风力发电成本同比上升9%。"}
+{"id":"parcel","group":"paraphrase","source":"No cash is accepted at the locker. The collection code is sent to the recipient by text message.","positive":"The recipient gets the pickup code by SMS.","negative":"The pickup code is sent exclusively by postal mail."}
+{"id":"parking","group":"cross_language","source":"Free parking is available on Sundays. On weekdays the car park closes at midnight.","positive":"停车场在星期日不收停车费。","negative":"停车场工作日全天免费。"}
+{"id":"logs","group":"numeric","source":"审计日志支持离线查询。服务端保留审计日志90天。","positive":"服务器上审计日志的保存期限为90天。","negative":"服务端仅保留审计日志9天。"}
+{"id":"course","group":"paraphrase","source":"课程讲义可在线下载。学员完成全部作业后方可取得结业证书。","positive":"领取结业证书的条件之一是完成所有作业。","negative":"学员无需交作业就能取得结业证书。"}
+{"id":"plant","group":"cross_language","source":"夜班照常运行。工厂计划于明年启用新的生产线。","positive":"The factory plans to open a new production line next year.","negative":"The new production line is already in operation."}
+{"id":"storage","group":"numeric","source":"The standard plan provides 20 GB of storage. The professional plan provides 80 GB of storage.","positive":"Professional subscribers receive 80 GB of storage.","negative":"The standard subscription includes 80 GB of storage."}
+{"id":"garden","group":"paraphrase","source":"Botanical garden visitors may bring their own lunch. Feeding the animals is prohibited.","positive":"Visitors are not allowed to feed animals in the botanical garden.","negative":"Visitors must purchase lunch inside the botanical garden."}
+{"id":"taxi","group":"cross_language","source":"The taxi company accepts payment by credit card. Advance booking is mandatory for wheelchair-accessible taxis.","positive":"无障碍出租车需要提前预约。","negative":"所有出租车都必须提前预约。"}
+{"id":"factory","group":"numeric","source":"甲厂本年度产量为320吨。乙厂本年度产量为480吨。","positive":"乙厂今年生产了480吨产品。","negative":"甲厂本年度产量为480吨。"}
