@@ -6,6 +6,7 @@
 
 | 文档 | 答的问题 | 关键数据 |
 |---|---|---|
+| [EVIDENCE_FIRST_REPORTS.md](EVIDENCE_FIRST_REPORTS.md) | 有出处的句子是否真正回答问题？ | 留出集完整回答从 0/10 增至 9/10，缺少答案时仍有误答 |
 | [CONTEXTUAL_EVIDENCE.md](CONTEXTUAL_EVIDENCE.md) | 上下句共同核验能找回多少引用？ | 跨句开发集通过数从 0/24 增至 14/24，独立留出集仍为 0/16，默认关闭 |
 | [SEMANTIC_RECALL.md](SEMANTIC_RECALL.md) | 换一种语言或说法后还能找到原文吗？ | 留出集前三命中从 13/20 增至 20/20，正确引用且复核通过从 10/20 增至 12/20 |
 | [BUDGET_EXPERIMENT.md](BUDGET_EXPERIMENT.md) | 预算耗尽时系统会怎样？ | 修复前 `evidence=0`；修复后 `evidence=10` |

@@ -110,6 +110,7 @@ Planner 将研究问题拆解为 DAG 任务图，Worker 在隔离状态中串行
 - Evidence Ledger 打通“检索来源 → 工具调用 → 任务 → 报告引用 → 验证门禁”证据链。
 - 报告按主张核对所引证据，默认使用本地规则。可选用[离线自然语言推断](docs/repro/CLAIM_VERIFICATION.md)核验结论，证据不足时可再用[多语言语义检索](docs/repro/SEMANTIC_RECALL.md)寻找其他片段。旧报告回放中仍有大量主张无法匹配。
 - 多来源摘要保留每条材料的来源编号。[跨句核验实验](docs/repro/CONTEXTUAL_EVIDENCE.md)允许同一来源的相邻两句共同支持一条主张。独立留出集尚未观察到改善，默认关闭。
+- 简报按问题筛选完整原句，长报告区分处理过和写作时可见的证据。[生成质量对照](docs/repro/EVIDENCE_FIRST_REPORTS.md)包含留出集的 9/10 道完整回答，以及两道仍未正确拒答的样例。
 
 ### 5. 受控自进化
 
