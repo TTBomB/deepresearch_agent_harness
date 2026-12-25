@@ -1,0 +1,32 @@
+{"id":"s01","expected":"supported","evidence":"本季度营业收入同比增长8%。","claim":"本季度营收同比增长8%。"}
+{"id":"s02","expected":"supported","evidence":"3号线将于周六恢复运营。","claim":"3号线将于周六恢复运营。"}
+{"id":"s03","expected":"supported","evidence":"The company reported revenue growth of 8 percent.","claim":"Revenue growth was 8%."}
+{"id":"s04","expected":"supported","evidence":"所有旅客均须在登机前出示有效身份证件。","claim":"乘客登机时必须证明自己的身份。"}
+{"id":"s05","expected":"supported","evidence":"离线模式下无法导出报告。","claim":"离线模式下无法导出报告。"}
+{"id":"s06","expected":"supported","evidence":"The museum is closed on Mondays.","claim":"Visitors cannot enter the museum on Mondays."}
+{"id":"s07","expected":"supported","evidence":"The battery lasts for 12 hours on one charge.","claim":"The battery lasts 12 hours."}
+{"id":"s08","expected":"supported","evidence":"本年度工厂共生产1,200吨钢材。","claim":"工厂本年度生产1200吨钢材。"}
+{"id":"s09","expected":"supported","evidence":"该市将居民用水价格下调5%。","claim":"该市居民用水价格下降5%。"}
+{"id":"s10","expected":"supported","evidence":"本园允许携带宠物入内。","claim":"游客可以带宠物进入园区。"}
+{"id":"s11","expected":"supported","evidence":"A train connects the airport to the city centre.","claim":"Passengers can travel by train from the airport to the city centre."}
+{"id":"s12","expected":"supported","evidence":"本季度净利润同比增加2.5%。","claim":"本季度净利润同比增长2.50%。"}
+{"id":"c01","expected":"contradicted","evidence":"本季度营收同比下降8%。","claim":"本季度营收同比增长8%。"}
+{"id":"c02","expected":"contradicted","evidence":"本季度营收同比增长8%。","claim":"本季度营收同比增长18%。"}
+{"id":"c03","expected":"contradicted","evidence":"本季度营收同比下降8%。","claim":"本季度营收同比增长90%。"}
+{"id":"c04","expected":"contradicted","evidence":"该系统不支持离线导出报告。","claim":"该系统支持离线导出报告。"}
+{"id":"c05","expected":"contradicted","evidence":"The company cut its workforce by 12%.","claim":"The company expanded its workforce by 12%."}
+{"id":"c06","expected":"contradicted","evidence":"Company revenue fell by 8%.","claim":"Company revenue rose by 8%."}
+{"id":"c07","expected":"contradicted","evidence":"本季度销量为1,000吨。","claim":"本季度销量为100吨。"}
+{"id":"c08","expected":"contradicted","evidence":"The trial did not reduce the risk of relapse.","claim":"The trial reduced the risk of relapse."}
+{"id":"c09","expected":"contradicted","evidence":"航班已全部取消。","claim":"所有航班均正常起飞。"}
+{"id":"c10","expected":"contradicted","evidence":"展览在周日闭馆。","claim":"展览在周日开放。"}
+{"id":"c11","expected":"contradicted","evidence":"系统响应时间为350毫秒。","claim":"系统响应时间为350秒。"}
+{"id":"c12","expected":"contradicted","evidence":"利润增长8%。销量增长18%。","claim":"利润增长18%。"}
+{"id":"u01","expected":"insufficient","evidence":"本周园艺中心举办花卉展览。","claim":"新款电池可以连续运行五小时。"}
+{"id":"u02","expected":"insufficient","evidence":"本季度营收增长8%。","claim":"本季度利润增长8%。"}
+{"id":"u03","expected":"insufficient","evidence":"华北地区本季度销量增长8%。","claim":"华南地区本季度销量增长8%。"}
+{"id":"u04","expected":"insufficient","evidence":"研究发现睡眠时间与工作效率存在相关性。","claim":"延长睡眠时间一定会提高工作效率。"}
+{"id":"u05","expected":"insufficient","evidence":"该机型已经公布售价。","claim":"该机型售价为5000元。"}
+{"id":"u06","expected":"insufficient","evidence":"Product A shipped 120 units.","claim":"Product B shipped 120 units."}
+{"id":"u07","expected":"insufficient","evidence":"该公司2024年净利润为30亿元。","claim":"该公司2025年净利润为30亿元。"}
+{"id":"u08","expected":"insufficient","evidence":"本次调查覆盖了120名用户。","claim":"本次调查覆盖了所有用户。"}
