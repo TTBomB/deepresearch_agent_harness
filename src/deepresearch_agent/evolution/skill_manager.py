@@ -18,7 +18,7 @@ class SkillManager:
         item = await self.repository.get_version(name, version)
         if item is None:
             raise SkillWriteRejected("目标 Skill 版本不存在")
-        content = self.registry.read_text(item.content_path)
+        content = self.registry.read_text(item.content_path, expected_hash=item.content_hash)
         await self.repository.add_read_mark(review_id=review_id, version=item)
         return item, content
 
@@ -34,6 +34,7 @@ class SkillManager:
                 raise SkillWriteRejected("Patch 前必须 skill_view（read-before-write）")
             if mark.content_hash != target.content_hash or proposal.base_content_hash != target.content_hash:
                 raise SkillWriteRejected("Skill 已变化，CAS 校验失败")
+            self.registry.read_text(target.content_path, expected_hash=target.content_hash)
             name = target.name
         else:
             name = proposal.name or ""

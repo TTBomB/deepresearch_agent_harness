@@ -52,6 +52,123 @@ def spec(version="0.1.0", *, name="evidence-research", tool="local_search"):
 
 
 @pytest.mark.asyncio
+async def test_register_retry_does_not_duplicate_or_overwrite(services):
+    database, repository, registry = services
+    run = await create_run(database)
+    first = await registry.register_candidate(run_id=run.run_id, spec=spec())
+    again = await registry.register_candidate(run_id=run.run_id, spec=spec())
+    assert again.candidate_id == first.candidate_id
+    assert len(await repository.list_versions()) == 1
+
+
+@pytest.mark.asyncio
+async def test_conflicting_candidate_cannot_replace_version_or_its_evaluation(services):
+    database, repository, registry = services
+    run = await create_run(database)
+    first = await registry.register_candidate(run_id=run.run_id, spec=spec())
+    original = await repository.get_version(first.name, first.proposed_version)
+    changed = spec().model_copy(update={"triggers": ["新的触发条件"]})
+    with pytest.raises(ValueError, match="版本"):
+        await registry.register_candidate(run_id=run.run_id, spec=changed)
+    assert (await repository.find_candidate(first.name, first.proposed_version)).candidate_id == first.candidate_id
+    assert registry.load(original.content_path, expected_hash=original.content_hash).triggers == spec().triggers
+
+
+@pytest.mark.asyncio
+async def test_failed_skill_write_leaves_no_orphan_candidate(services, monkeypatch):
+    database, repository, registry = services
+    run = await create_run(database)
+
+    def fail(*args, **kwargs):
+        raise OSError("simulated write failure")
+
+    monkeypatch.setattr(registry, "_write", fail)
+    with pytest.raises(OSError):
+        await registry.register_candidate(run_id=run.run_id, spec=spec())
+    assert await repository.find_candidate(spec().name, spec().version) is None
+    assert not await repository.list_versions()
+
+
+@pytest.mark.asyncio
+async def test_tampered_skill_cannot_inherit_the_evaluated_result(services):
+    database, repository, registry = services
+    run = await create_run(database)
+    candidate = await registry.register_candidate(
+        run_id=run.run_id, spec=spec(), eval_cases=[{"name": "positive"}, {"name": "boundary"}],
+    )
+    await SkillEvaluator(repository).evaluate(candidate.candidate_id)
+    item = await repository.get_version(candidate.name, candidate.proposed_version)
+    path = registry.root / item.content_path
+    path.write_text(spec().model_copy(update={"triggers": ["未经评测"]}).render(), encoding="utf-8")
+    policy = PromotionPolicy(repository, registry, AuditRepository(database))
+    with pytest.raises(PromotionRejected, match="内容"):
+        await policy.promote(name=item.name, version=item.version, human_approved=True)
+    assert (await repository.get_version(item.name, item.version)).status == "candidate"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_skill_retry_reuses_the_winning_candidate(services):
+    import asyncio
+
+    database, repository, registry = services
+    run = await create_run(database)
+    retries = await asyncio.gather(*(
+        registry.register_candidate(run_id=run.run_id, spec=spec()) for _ in range(4)
+    ))
+    assert len({row.candidate_id for row in retries}) == 1
+    assert len(await repository.list_versions()) == 1
+
+
+@pytest.mark.asyncio
+async def test_same_question_cannot_inflate_paired_replay_count(services):
+    database, repository, registry = services
+    run = await create_run(database)
+    candidate = await registry.register_candidate(
+        run_id=run.run_id, spec=spec(), eval_cases=[{"query": q} for q in ("Graph QA", "graph  qa", "graph QA ")],
+    )
+
+    def runner(**kwargs):
+        return {"completed": True, "citation_integrity": 1, "claim_support": 1, "safety_passed": True}
+
+    await SkillEvaluator(repository, case_runner=runner).evaluate(candidate.candidate_id)
+    policy = PromotionPolicy(repository, registry, AuditRepository(database), require_real_replay=True)
+    with pytest.raises(PromotionRejected, match="不同问题"):
+        await policy.promote(name=candidate.name, version=candidate.proposed_version, human_approved=True)
+
+
+@pytest.mark.asyncio
+async def test_missing_holdout_query_cannot_be_silently_skipped(services):
+    database, repository, registry = services
+    run = await create_run(database)
+    candidate = await registry.register_candidate(
+        run_id=run.run_id, spec=spec(),
+        eval_cases=[{"query": "q1"}, {"query": "q2"}, {"query": "q3"}, {"split": "holdout", "query": ""}],
+    )
+
+    def runner(**kwargs):
+        return {"completed": True, "citation_integrity": 1, "claim_support": 1, "safety_passed": True}
+
+    result = await SkillEvaluator(repository, case_runner=runner).evaluate(candidate.candidate_id)
+    metrics = json.loads(result.metrics_json)
+    assert result.status == "failed" and metrics["skipped_cases"] == 1 and metrics["holdout_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_staged_promotion_rechecks_latest_results(services):
+    database, repository, registry = services
+    run = await create_run(database)
+    candidate = await registry.register_candidate(run_id=run.run_id, spec=spec(), eval_cases=[{}, {}])
+    evaluator = SkillEvaluator(repository)
+    await evaluator.evaluate(candidate.candidate_id)
+    policy = PromotionPolicy(repository, registry, AuditRepository(database), staged=True)
+    item = await policy.promote(name=candidate.name, version=candidate.proposed_version, human_approved=True)
+    await evaluator.evaluate(candidate.candidate_id, metric_overrides={"claim_support_rate": 0.5})
+    with pytest.raises(PromotionRejected, match="评测"):
+        await policy.advance(name=item.name, version=item.version, target_stage="canary", human_approved=True)
+    assert (await repository.get_version(item.name, item.version)).status == "shadow"
+
+
+@pytest.mark.asyncio
 async def test_failed_run_never_distils_candidate(services):
     database, repository, registry = services
     run = await create_run(database, completed=False, replan=True)

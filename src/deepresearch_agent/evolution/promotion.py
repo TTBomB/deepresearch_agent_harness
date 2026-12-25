@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 from deepresearch_agent.persistence.repositories import AuditRepository, SkillRepository
@@ -31,33 +32,66 @@ class PromotionPolicy:
             raise PromotionRejected("候选版本不存在")
         if candidate.name != name or candidate.proposed_version != version:
             raise PromotionRejected("候选与目标版本不匹配")
+        if target.status != "candidate":
+            raise PromotionRejected("只有待发布的候选版本可以晋级")
+        payload = json.loads(candidate.payload_json)
+        digest = hashlib.sha256(payload.get("content", "").encode("utf-8")).hexdigest()
+        if digest != target.content_hash:
+            raise PromotionRejected("版本内容与评测候选不一致")
+        self._verify_file(target)
+        evaluation = await self._check_evaluation(candidate)
+        if self.staged:
+            digest = self._change_status(target, "shadow")
+            await self.repository.update_version_hash(name, version, digest)
+            target = await self.repository.get_version(name, version)
+            await self.repository.transition_deployment(version=target, stage="shadow", allocation_percent=0)
+            await self.audit.append(action="skill.shadow_started", entity_type="skill", entity_id=f"{name}:{version}", payload={"candidate_id": candidate.candidate_id, "eval_run_id": evaluation.eval_run_id})
+            return await self.repository.get_version(name, version)
+        await self._mark_previous(name)
+        digest = self._change_status(target, "active")
+        if not await self.repository.promote(candidate_id=candidate.candidate_id, name=name, version=version, content_hash=digest):
+            raise PromotionRejected("候选状态不允许 Promote")
+        await self.audit.append(action="skill.promoted", entity_type="skill", entity_id=f"{name}:{version}", payload={"candidate_id": candidate.candidate_id, "eval_run_id": evaluation.eval_run_id})
+        return await self.repository.get_version(name, version)
+
+    def _verify_file(self, item):
+        try:
+            self.registry.load(item.content_path, expected_hash=item.content_hash)
+        except (OSError, ValueError) as exc:
+            raise PromotionRejected("技能内容已改变或无法读取，请重新评测") from exc
+
+    def _change_status(self, item, status: str) -> str:
+        try:
+            return self.registry.rewrite_status(item.content_path, status, expected_hash=item.content_hash)
+        except (OSError, ValueError) as exc:
+            raise PromotionRejected("技能内容已改变或无法写入") from exc
+
+    async def _mark_previous(self, name: str):
+        for previous in await self.repository.list_versions(name=name, status="active"):
+            digest = self._change_status(previous, "previous")
+            await self.repository.update_version_hash(name, previous.version, digest)
+
+    async def _check_evaluation(self, candidate):
         evaluation = await self.repository.latest_eval(candidate.candidate_id)
         if evaluation is None or evaluation.status != "passed":
             raise PromotionRejected("候选尚未通过离线评测")
         metrics = json.loads(evaluation.metrics_json or "{}")
         if self.require_real_replay and metrics.get("real_replay") is not True:
             raise PromotionRejected("候选尚未通过真实 Control/Treatment 回放")
-        if self.require_real_replay and len(metrics.get("pairs") or []) < 3:
-            raise PromotionRejected("真实回放样本少于 3 组，不满足晋级门禁")
+        if self.require_real_replay:
+            queries = {
+                " ".join(str(pair["case"].get("query") or "").casefold().split())
+                for pair in metrics.get("pairs") or []
+                if isinstance(pair, dict) and isinstance(pair.get("case"), dict)
+                and pair.get("control") and pair.get("treatment")
+            }
+            if len(queries - {""}) < 3:
+                raise PromotionRejected("真实回放缺少 3 组不同问题的对照结果")
         if metrics.get("semantic_regressions", 0) or metrics.get("holdout_passed", True) is not True:
             raise PromotionRejected("Semantic Judge 或 Hidden Holdout 检测到回归")
         if not (metrics.get("citation_integrity") == 1.0 and metrics.get("tool_policy_violations") == 0 and metrics.get("source_leakage") == 0 and metrics.get("safety_passed") is True and metrics.get("contract_pass_rate", 0) >= metrics.get("active_contract_pass_rate", 1)):
             raise PromotionRejected("候选未通过硬门禁")
-        if self.staged:
-            digest = self.registry.rewrite_status(target.content_path, "shadow")
-            await self.repository.update_version_hash(name, version, digest)
-            target = await self.repository.get_version(name, version)
-            await self.repository.transition_deployment(version=target, stage="shadow", allocation_percent=0)
-            await self.audit.append(action="skill.shadow_started", entity_type="skill", entity_id=f"{name}:{version}", payload={"candidate_id": candidate.candidate_id, "eval_run_id": evaluation.eval_run_id})
-            return await self.repository.get_version(name, version)
-        for previous in await self.repository.list_versions(name=name, status="active"):
-            previous_hash = self.registry.rewrite_status(previous.content_path, "previous")
-            await self.repository.update_version_hash(name, previous.version, previous_hash)
-        digest = self.registry.rewrite_status(target.content_path, "active")
-        if not await self.repository.promote(candidate_id=candidate.candidate_id, name=name, version=version, content_hash=digest):
-            raise PromotionRejected("候选状态不允许 Promote")
-        await self.audit.append(action="skill.promoted", entity_type="skill", entity_id=f"{name}:{version}", payload={"candidate_id": candidate.candidate_id, "eval_run_id": evaluation.eval_run_id})
-        return await self.repository.get_version(name, version)
+        return evaluation
 
     async def advance(self, *, name: str, version: str, target_stage: str, human_approved: bool):
         if not human_approved:
@@ -66,15 +100,18 @@ class PromotionPolicy:
         candidate = await self.repository.find_candidate(name, version)
         if item is None or candidate is None:
             raise PromotionRejected("候选版本不存在")
+        await self._check_evaluation(candidate)
+        self._verify_file(item)
         if item.status == "shadow" and target_stage == "canary":
-            digest = self.registry.rewrite_status(item.content_path, "canary")
+            digest = self._change_status(item, "canary")
             await self.repository.update_version_hash(name, version, digest)
             item = await self.repository.get_version(name, version)
             await self.repository.transition_deployment(version=item, stage="canary", allocation_percent=self.canary_percent)
             await self.audit.append(action="skill.canary_started", entity_type="skill", entity_id=f"{name}:{version}", payload={"allocation_percent": self.canary_percent})
             return await self.repository.get_version(name, version)
         if item.status == "canary" and target_stage == "active":
-            digest = self.registry.rewrite_status(item.content_path, "active")
+            await self._mark_previous(name)
+            digest = self._change_status(item, "active")
             if not await self.repository.activate_staged(candidate_id=candidate.candidate_id, version=item, content_hash=digest):
                 raise PromotionRejected("Canary 激活状态冲突")
             await self.repository.transition_deployment(version=await self.repository.get_version(name, version), stage="active", allocation_percent=100)
@@ -86,7 +123,7 @@ class PromotionPolicy:
         item = await self.repository.get_version(name, version)
         if item is None or item.status not in {"shadow", "canary", "active"}:
             raise PromotionRejected("当前版本不可暂停")
-        digest = self.registry.rewrite_status(item.content_path, "suspended")
+        digest = self._change_status(item, "suspended")
         await self.repository.update_version_hash(name, version, digest)
         item = await self.repository.get_version(name, version)
         await self.repository.transition_deployment(version=item, stage="suspended", allocation_percent=0)
@@ -113,8 +150,9 @@ class PromotionPolicy:
         if not active or not previous:
             raise PromotionRejected("没有可回滚的 previous 版本")
         current, target = active[0], previous[0]
-        current_hash = self.registry.rewrite_status(current.content_path, "candidate")
-        target_hash = self.registry.rewrite_status(target.content_path, "active")
+        self._verify_file(target)
+        current_hash = self._change_status(current, "candidate")
+        target_hash = self._change_status(target, "active")
         if not await self.repository.rollback(name, active_hash=current_hash, previous_version=target.version, previous_hash=target_hash):
             raise PromotionRejected("回滚状态冲突")
         await self.audit.append(action="skill.rolled_back", entity_type="skill", entity_id=name, payload={"from": current.version, "to": target.version})

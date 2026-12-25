@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
 from typing import Any, Optional
 
 from sqlalchemy import func, select, text, update
@@ -125,6 +126,25 @@ class MemoryRepository:
 class SkillRepository:
     def __init__(self, database: Database):
         self.database = database
+
+    @asynccontextmanager
+    async def stage_candidate(self, *, run_id: str, name: str, version: str, payload: dict,
+                              content_path: str, content_hash: str, source_run_ids: list[str]):
+        """Reserve the unique version before publishing a file. Roll back both rows on I/O failure."""
+        now = utc_now_iso()
+        candidate = SkillCandidateModel(
+            candidate_id=new_id("skc"), run_id=run_id, name=name, proposed_version=version,
+            status="candidate", payload_json=json_text(payload), created_at=now,
+        )
+        item = SkillVersionModel(
+            skill_version_id=new_id("skv"), name=name, version=version, status="candidate",
+            content_path=content_path, content_hash=content_hash,
+            source_run_ids_json=json_text(source_run_ids), created_at=now,
+        )
+        async with self.database.transaction() as session:
+            session.add_all([candidate, item])
+            await session.flush()
+            yield candidate
 
     async def add_version(self, *, name: str, version: str, content_path: str, content_hash: str, source_run_ids: list[str], status: str = "candidate") -> SkillVersionModel:
         model = SkillVersionModel(skill_version_id=new_id("skv"), name=name, version=version, status=status, content_path=content_path, content_hash=content_hash, source_run_ids_json=json_text(source_run_ids), created_at=utc_now_iso())

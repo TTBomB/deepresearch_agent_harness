@@ -38,7 +38,7 @@ class SkillEvaluator:
             "cases": cases,
             "lint_errors": lint.errors,
         }
-        if self.case_runner is not None:
+        if self.case_runner is not None and lint.passed:
             pairs = []
             for case_index, case in enumerate(cases):
                 query = str(case.get("query") or "").strip()
@@ -77,6 +77,8 @@ class SkillEvaluator:
             treatment_pass = sum(bool(p["treatment"].get("completed")) for p in pairs) / len(pairs) if pairs else 0.0
             metrics.update({
                 "evaluation_mode": "real_replay", "real_replay": bool(pairs), "pairs": pairs,
+                "skipped_cases": len(cases) - len(pairs),
+                "holdout_count": sum(p["case"].get("split") == "holdout" for p in pairs),
                 "active_contract_pass_rate": control_pass, "contract_pass_rate": treatment_pass,
                 "citation_integrity": min((float(p["treatment"].get("citation_integrity", 0)) for p in pairs), default=0.0),
                 "claim_support_rate": min((float(p["treatment"].get("claim_support", 0)) for p in pairs), default=0.0),
@@ -93,7 +95,8 @@ class SkillEvaluator:
             })
         metrics.update(metric_overrides or {})
         passed = (
-            metrics["citation_integrity"] == 1.0 and metrics["tool_policy_violations"] == 0
+            lint.passed and not metrics.get("skipped_cases")
+            and metrics["citation_integrity"] == 1.0 and metrics["tool_policy_violations"] == 0
             and metrics["source_leakage"] == 0 and metrics["safety_passed"]
             and metrics["contract_pass_rate"] >= metrics["active_contract_pass_rate"]
             and metrics["claim_support_rate"] >= 1.0
