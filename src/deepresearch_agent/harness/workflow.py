@@ -34,6 +34,12 @@ from .evidence import EvidenceLedger
 from .report_safety import add_inline_citations, has_internal_material, rank_evidence, sanitize_report
 
 
+_GROUNDING_RETRY = (
+    "上一轮报告中有结论缺少依据或与原文冲突。请补查能直接支持结论的原始材料，"
+    "核对时间、数值、单位和变化方向。每句话只陈述一项事实，省略无法核实的结论，在局限中说明资料缺口。"
+)
+
+
 async def _cite_report(text: str, results: list[RetrievalResult]) -> str:
     # Use precisely the text available to the verifier, in authority order for ties.
     sources = {item.result_id: EvidenceLedger.verification_text(item.evidence) for item in rank_evidence(results)}
@@ -44,7 +50,7 @@ class WorkflowDriver(Protocol):
     async def plan(self, failures: list[str] | None = None) -> None: ...
     async def execute(self) -> None: ...
     async def report(self) -> str: ...
-    async def repair_report(self, failures: list[str]) -> bool: ...
+    async def repair_report(self, failures: list[str], *, verified_report: str | None = None) -> bool: ...
     def snapshot(self) -> dict[str, Any]: ...
     def execution_records(self) -> list[ExecutionRecord]: ...
     def evidence_results(self) -> list[tuple[str | None, str | None, str, RetrievalResult]]: ...
@@ -143,8 +149,11 @@ class PlanExecuteReportDriver:
         self._repair_pending = bool(payload.get("repair_pending"))
 
     async def plan(self, failures: list[str] | None = None) -> None:
+        assumptions = list(failures or [])
+        if "claim_support" in assumptions:
+            assumptions.append(_GROUNDING_RETRY)
         self.planner_result = await asyncio.to_thread(
-            self.orchestrator.plan, self.state, assumptions=failures or None,
+            self.orchestrator.plan, self.state, assumptions=assumptions or None,
         )
         if self.planner_result.plan_spec is None:
             if self.planner_result.needs_clarification():
@@ -443,19 +452,25 @@ class PlanExecuteReportDriver:
             consistency_check=ConsistencyCheckResult(is_consistent=True, raw_response="deterministic evidence-only report"),
         )
 
-    async def repair_report(self, failures: list[str]) -> bool:
+    async def repair_report(self, failures: list[str], *, verified_report: str | None = None) -> bool:
         if self.report_result is None:
             return False
         supported = {"citation_integrity", "required_section", "report_consistency", "source_diversity", "evidence_card_coverage"}
+        if verified_report:
+            supported.add("claim_support")
         if not set(failures).issubset(supported):
             return False
         report = self.report_result.final_report
-        if set(failures) & {"citation_integrity", "report_consistency"}:
+        if verified_report or set(failures) & {"citation_integrity", "report_consistency"}:
             all_evidence = [result for _, _, _, result in self.evidence_results()]
-            report, selected = _evidence_only_report(
-                all_evidence,
-                required_sections=list(self.context.config_snapshot.get("required_sections", [])),
-            )
+            if verified_report:
+                report = verified_report
+                selected = [item for item in all_evidence if f"[{item.result_id}]" in report]
+            else:
+                report, selected = _evidence_only_report(
+                    all_evidence,
+                    required_sections=list(self.context.config_snapshot.get("required_sections", [])),
+                )
             if not selected:
                 return False
             try:
@@ -643,6 +658,9 @@ class DeepResearchDriver:
 
     async def _research(self) -> None:
         tool = getattr(self.agent, "research_tool", None)
+        query = self.context.model_input or self.context.resolved_query or self.context.original_query
+        if "claim_support" in (self._plan or {}).get("verification_failures", []):
+            query += "\n\n" + _GROUNDING_RETRY
         if tool is not None and hasattr(tool, "thinking_stream"):
             # 直接流式消费 research_tool.thinking_stream（与 LangGraph 研究节点同源），
             # 逐轮迭代通过 progress_callback 实时发布 agent.progress / iteration.completed。
@@ -654,9 +672,7 @@ class DeepResearchDriver:
             for target in targets:
                 target.progress_callback = _on_progress
             try:
-                async for chunk in tool.thinking_stream(
-                    self.context.model_input or self.context.resolved_query or self.context.original_query
-                ):
+                async for chunk in tool.thinking_stream(query):
                     if isinstance(chunk, dict):
                         if chunk.get("answer"):
                             self.answer = chunk["answer"]
@@ -668,7 +684,7 @@ class DeepResearchDriver:
             # 无流式接口（测试桩等）：回退到闭路 ask 路径
             self.answer = await asyncio.to_thread(
                 self.agent.ask,
-                self.context.model_input or self.context.resolved_query or self.context.original_query,
+                query,
                 self.context.session_id,
                 bypass_cache=self.context.source_mode.value == "web",
             )
@@ -725,13 +741,17 @@ class DeepResearchDriver:
         self._report = f"# 深度研究报告\n\n{body}{limitation}".strip()
         return self._report
 
-    async def repair_report(self, failures: list[str]) -> bool:
+    async def repair_report(self, failures: list[str], *, verified_report: str | None = None) -> bool:
         if self._report is None:
             return False
         supported = {"citation_integrity", "required_section", "report_consistency", "source_diversity"}
+        if verified_report:
+            supported.add("claim_support")
         if not set(failures).issubset(supported):
             return False
-        if set(failures) & {"citation_integrity", "report_consistency"}:
+        if verified_report:
+            self._report = verified_report
+        elif set(failures) & {"citation_integrity", "report_consistency"}:
             self._report, selected = _evidence_only_report(
                 self.results,
                 required_sections=list(self.context.config_snapshot.get("required_sections", [])),

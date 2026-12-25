@@ -14,7 +14,7 @@ from deepresearch_agent.harness.contracts import ContractEvaluator, RunStatus, S
 from deepresearch_agent.harness.evidence import EvidenceLedger
 from deepresearch_agent.harness.event_bus import EventBus
 from deepresearch_agent.harness.errors import RunCancelled
-from deepresearch_agent.harness.recovery import classify_exception, classify_verification_failures
+from deepresearch_agent.harness.recovery import build_claim_repair, classify_exception, classify_verification_failures
 from deepresearch_agent.harness.run_context import RunContext
 from deepresearch_agent.harness.state_machine import StateMachine
 from deepresearch_agent.context.artifact_edit import ArtifactEditContextBuilder
@@ -358,7 +358,17 @@ class HarnessRuntime:
                     context.workflow_state = driver.snapshot()
                     context.workflow_state["verification_failures"] = verdict.failures
                     await self.checkpoints.save(context, "verifying")
-                    decision = classify_verification_failures(verdict.failures) if not verdict.passed else None
+                    support = next((check.observed["actual"] for check in verdict.checks
+                                    if check.kind == "claim_support"), {})
+                    repair = None
+                    if "claim_support" in verdict.failures:
+                        repair = build_claim_repair(
+                            context.report or "", support,
+                            list(context.config_snapshot.get("required_sections", [])),
+                        )
+                    decision = classify_verification_failures(
+                        verdict.failures, claim_repair_available=bool(repair),
+                    ) if not verdict.passed else None
                     recovery_action = decision.action if verdict.recoverable and decision is not None else "complete" if verdict.passed else "fail"
                     attempt = None
                     max_attempts = None
@@ -376,6 +386,9 @@ class HarnessRuntime:
                         payload={
                             "passed": verdict.passed,
                             "failures": verdict.failures,
+                            "claim_support": {k: support[k] for k in (
+                                "claims", "supported", "contradicted", "insufficient", "mode",
+                            ) if k in support},
                             "recovery_action": recovery_action,
                             "attempt": attempt,
                             "max_attempts": max_attempts,
@@ -433,10 +446,13 @@ class HarnessRuntime:
                             error_message=f"重新规划 {budget.usage.replans} 次后仍未通过: {', '.join(verdict.failures)}",
                             payload={"recovery_action": "replan", "attempts_exhausted": True, "failures": verdict.failures},
                         )
-                    elif verdict.recoverable and decision.action == "repair_report" and await driver.repair_report(verdict.failures):
+                    elif verdict.recoverable and decision.action == "repair_report" and await driver.repair_report(
+                        verdict.failures, **({"verified_report": repair} if repair else {}),
+                    ):
                         budget.consume_retry()
                         context.budget_usage = budget.usage
                         context.workflow_state = driver.snapshot()
+                        context.workflow_state["repair_pending"] = True
                         await self._transition(
                             context, RunStatus.REPORTING, event_type="run.retrying",
                             payload={
@@ -444,7 +460,6 @@ class HarnessRuntime:
                                 "max_attempts": budget.limits.max_task_retries, "failures": verdict.failures,
                             },
                         )
-                        await self.checkpoints.save(context, "reporting")
                     elif verdict.recoverable and decision.action == "replan":
                         budget.consume_replan()
                         context.budget_usage = budget.usage
@@ -493,6 +508,9 @@ class HarnessRuntime:
             if persisted_status is RunStatus.INTERRUPTED:
                 if restored.status is RunStatus.EXECUTING and restored.execution_phase == "results_ready":
                     restored.resume_from_status = RunStatus.EXECUTING
+                elif restored.status is RunStatus.REPORTING and restored.workflow_state.get("repair_pending"):
+                    # The driver has the repair but context.report is still the rejected draft.
+                    restored.resume_from_status = RunStatus.REPORTING
                 elif restored.status is RunStatus.REPLANNING and restored.execution_phase == "persisted":
                     # The replan is reserved but the new plan isn't saved yet.
                     restored.resume_from_status = RunStatus.REPLANNING
@@ -559,6 +577,9 @@ class HarnessRuntime:
             # Save the outstanding work with its charge, before flushing the
             # incremented replan counter onto the Run row.
             await self.checkpoints.save(context, "replanning")
+        elif target is RunStatus.REPORTING and event_type == "run.retrying":
+            # Reserve a repair and its charge together, before the Run usage flush.
+            await self.checkpoints.save(context, "reporting")
         current_stage = (
             context.resume_from_status.value
             if target is RunStatus.PAUSED and context.resume_from_status is not None

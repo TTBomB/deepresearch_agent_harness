@@ -438,6 +438,76 @@ async def test_citation_failure_is_locally_repaired_with_bounded_retry(database,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["partial", "resume_repair", "contradiction", "unrelated", "exhausted"])
+async def test_grounding_repair_or_retrieval_is_bounded_and_reverified(database, tmp_path, scenario):
+    from deepresearch_agent.harness.workflow import DeepResearchDriver
+
+    queries = []
+
+    def factory(context, events=None):
+        provider = SimpleNamespace(provider_name="tavily", stats={"requests": 0, "cache_hits": 0})
+        inner = SimpleNamespace(provider_results=[], provider_calls=[])
+
+        async def stream(query):
+            call_id = f"call_{len(queries)}"
+            queries.append(query)
+            results = FakeDriver(context).results
+            for item in results:
+                item.evidence = "本季度营收增长8%。本季度净利润下降3%。"
+            EvidenceLedger().assign(
+                run_id=context.run_id, task_id=None, tool_call_id=call_id, provider="tavily", results=results,
+            )
+            inner.provider_calls.append({"tool_call_id": call_id, "query": query, "results": results})
+            inner.provider_results.extend(results)
+            provider.stats["requests"] += 1
+            refs = " ".join(f"[{item.result_id}]" for item in results)
+            good = f"本季度营收增长8%。 {refs}"
+            bad = f"本季度净利润增长3%。 {refs}"
+            if scenario == "unrelated":
+                bad = f"新车交付超过500辆。 {refs}"
+            if scenario in {"partial", "resume_repair"}:
+                bad = good + "\n" + bad
+            yield {"answer": bad if len(queries) == 1 else good}
+
+        tool = SimpleNamespace(thinking_stream=stream, deep_research=inner)
+        return DeepResearchDriver(context, SimpleNamespace(retrieval_provider=provider, research_tool=tool), events)
+
+    _, run = await create_run(
+        database, source_mode=SourceMode.WEB,
+        budget=BudgetLimits(max_replans=0 if scenario == "exhausted" else 1).model_dump(),
+    )
+    runtime = build_runtime(database, tmp_path, factory)
+    if scenario == "resume_repair":
+        interrupt_after(runtime.checkpoints, "save", match=lambda ctx, stage:
+                        stage == "reporting" and ctx.workflow_state.get("repair_pending"))
+        with pytest.raises(InjectedCrash):
+            await runtime.execute_run(run.run_id)
+        await RunRepository(database).update_status(run.run_id, status="interrupted", current_stage="interrupted")
+        runtime = build_runtime(database, tmp_path, factory)
+    result = await runtime.execute_run(run.run_id)
+    events = await EventRepository(database).list_after(run.run_id)
+    checks = [json.loads(event.payload_json) for event in events if event.event_type == "verification.completed"]
+    kind = "insufficient" if scenario == "unrelated" else "contradicted"
+    assert checks[0]["claim_support"][kind] == 1
+    assert "净利润" not in json.dumps(checks, ensure_ascii=False)
+    if scenario == "exhausted":
+        assert result.status is RunStatus.FAILED and len(queries) == 1
+        assert checks[0]["attempts_exhausted"]
+        return
+    assert result.status is RunStatus.COMPLETED
+    assert checks[-1]["passed"] and checks[-1]["claim_support"]["supported"] == 1
+    assert "本季度营收增长8%" in result.report and "净利润增长" not in result.report
+    if scenario in {"partial", "resume_repair"}:
+        assert "部分结论" in result.report and "1 条主张" in result.report
+        assert checks[0]["recovery_action"] == "repair_report"
+        assert result.budget_usage.task_retries == 1 and len(queries) == 1
+    else:
+        assert checks[0]["recovery_action"] == "replan"
+        assert result.budget_usage.replans == 1 and len(queries) == 2
+        assert "补查" in queries[1] and "补查" not in queries[0]
+
+
+@pytest.mark.asyncio
 async def test_report_consistency_failure_repairs_then_reverifies(database, tmp_path):
     _, run = await create_run(database)
     result = await build_runtime(database, tmp_path, lambda ctx, events=None: ConsistencyRepairDriver(ctx)).execute_run(run.run_id)

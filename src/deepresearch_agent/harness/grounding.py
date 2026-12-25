@@ -132,7 +132,7 @@ class EvidenceIndex:
     def verify(self, claims: list[Claim]) -> dict:
         failures = []
         counts = {"supported": 0, "contradicted": 0, "insufficient": 0}
-        for claim in claims:
+        for index, claim in enumerate(claims):
             matches = self.match(claim)
             conflict = next((item for item in matches if item.verdict == "contradicted"), None)
             support = next((item for item in matches if item.verdict == "supported"), None)
@@ -144,7 +144,7 @@ class EvidenceIndex:
             counts[verdict] += 1
             if len(failures) < 20:
                 failures.append({
-                    "line": claim.line, "claim": claim.text[:160], "verdict": verdict,
+                    "index": index, "line": claim.line, "claim": claim.text[:160], "verdict": verdict,
                     "citations": list(claim.citations[:8]),
                     "evidence_id": best.evidence_id if best else None,
                     "reason": best.reason if best else ("missing_text" if claim.citations else "uncited"),
