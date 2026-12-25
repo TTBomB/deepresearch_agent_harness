@@ -841,7 +841,8 @@ class DeeperResearchTool:
         if not hasattr(self, '_final_answer_cache'):
             self._final_answer_cache = {}
             
-        if final_answer_key in self._final_answer_cache:
+        # Equal query and hit count do not identify the sources in a new Run.
+        if not self._use_ledger_citations and final_answer_key in self._final_answer_cache:
             final_answer = self._final_answer_cache[final_answer_key]
         else:
             # 增强答案生成过程，整合知识图谱和社区分析结果
@@ -911,17 +912,19 @@ class DeeperResearchTool:
                         enhanced_prompt += f"- 矛盾{i+1}: {contradiction.get('analysis', '')}\n"
             
             try:
-                final_answer = write_final_answer(self, enhanced_prompt, think, query_id)
+                final_answer = write_final_answer(self, enhanced_prompt, think, query_id, query=query)
                 
                 # 缓存最终答案
-                self._final_answer_cache[final_answer_key] = final_answer
+                if not self._use_ledger_citations:
+                    self._final_answer_cache[final_answer_key] = final_answer
                 
             except Exception as e:
                 # 如果增强生成失败，回退到原始方法
                 self._log(f"\n[深度研究] 增强答案生成失败: {e}，回退到标准方法")
                 final_answer = self.deep_research._generate_final_answer(query, retrieved_content, think)
                 # 依然缓存结果，防止再次失败
-                self._final_answer_cache[final_answer_key] = final_answer
+                if not self._use_ledger_citations:
+                    self._final_answer_cache[final_answer_key] = final_answer
         
         # 获取知识图谱中的核心实体
         central_entities = []
@@ -2047,7 +2050,7 @@ class DeeperResearchTool:
                         else:
                             enhanced_prompt += f"- 矛盾{i+1}: {contradiction.get('analysis', '')}\n"
                 
-                return write_final_answer(self, enhanced_prompt, think, query_id)
+                return write_final_answer(self, enhanced_prompt, think, query_id, query=query)
             except Exception as e:
                 # 如果增强生成失败，回退到原始方法
                 self._log(f"\n[深度研究] 增强答案生成失败: {e}，回退到标准方法")

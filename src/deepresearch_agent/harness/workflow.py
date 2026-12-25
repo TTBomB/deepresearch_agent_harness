@@ -587,6 +587,12 @@ class DeepResearchDriver:
 
             inner = getattr(tool, "deep_research", None)
             targets = [tool] + ([inner] if inner is not None else [])
+            writer = inner if inner is not None else tool
+            # Do not use the internal task envelope or replan instructions
+            # as retrieval terms or as part of the user-facing question.
+            previous_query = getattr(writer, "report_query", None)
+            if hasattr(writer, "report_query"):
+                writer.report_query = self.context.resolved_query or self.context.original_query
             for target in targets:
                 target.progress_callback = _on_progress
             try:
@@ -596,6 +602,8 @@ class DeepResearchDriver:
                             self.answer = chunk["answer"]
                         self.thinking = chunk.get("thinking")
             finally:
+                if hasattr(writer, "report_query"):
+                    writer.report_query = previous_query
                 for target in targets:
                     target.progress_callback = None
         else:

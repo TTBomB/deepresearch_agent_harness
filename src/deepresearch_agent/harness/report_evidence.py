@@ -56,7 +56,9 @@ def _groups(text: str):
     """Never crop a sentence to fit, or detach an immediately following exception."""
     fence = None
     for line in text.splitlines():
-        line = line.strip()
+        # A source-provided marker is not a ledger ID. Remove it before
+        # splitting so it cannot swallow the start of the next sentence.
+        line = CITATION.sub(" ", line).strip()
         if line.startswith(("```", "~~~")):
             if not fence:
                 fence = line[:3]

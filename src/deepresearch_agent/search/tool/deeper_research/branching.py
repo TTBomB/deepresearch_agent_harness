@@ -138,10 +138,14 @@ def detect_and_resolve_contradictions(tool, query_id):
     return result
 
 
-def write_final_answer(tool, prompt: str, think: str, query_id: str) -> str:
+def write_final_answer(tool, prompt: str, think: str, query_id: str, *, query: str | None = None) -> str:
     """Use the same evidence constraints for streaming and synchronous reports."""
-    response = tool.llm.invoke(prompt + "\n\n" + RESEARCH_ANSWER_RULES)
-    answer = response.content if hasattr(response, "content") else str(response)
+    answer = None
+    if query and tool._use_ledger_citations:
+        answer = tool.deep_research._write_source_answer(query, tool.llm)
+    if answer is None:
+        response = tool.llm.invoke(prompt + "\n\n" + RESEARCH_ANSWER_RULES)
+        answer = response.content if hasattr(response, "content") else str(response)
     # A Run assigns stable evidence IDs after research. Legacy numeric
     # footnotes here would become stray numbers in the claim verifier.
     if not tool._use_ledger_citations:

@@ -43,6 +43,8 @@ class DeepResearchTool(BaseSearchTool):
         )
         self.retrieval_provider = provider
         self.run_id = run_id or f"legacy_{uuid.uuid4().hex}"
+        self._use_ledger_citations = provider is not None and bool(run_id)
+        self.report_query: str | None = None
         self.provider_results = []
         self.provider_calls = []
         self.progress_callback = None  # 由 DeepResearchDriver 注入，上报迭代进度事件
@@ -380,6 +382,31 @@ class DeepResearchTool(BaseSearchTool):
         
         return kg_retrieve
     
+    def _write_source_answer(self, query: str, llm) -> str | None:
+        """Use one final call with original passages and their future ledger IDs."""
+        from deepresearch_agent.config.settings import REPORT_EVIDENCE_FIRST
+
+        if not REPORT_EVIDENCE_FIRST or not self._use_ledger_citations:
+            return None
+        from deepresearch_agent.config.prompts.reasoning_prompts import EVIDENCE_FIRST_RULES
+        from deepresearch_agent.harness.report_evidence import select_excerpts
+
+        question = self.report_query or query
+        groups = select_excerpts(question, self.provider_results, run_id=self.run_id,
+                                 max_sources=8, max_sentences=20, max_chars=6000, broad=True)
+        if not groups:
+            return "现有证据不足，未找到可直接回答该问题的完整原文。"
+        payload = {
+            "question": question,
+            "evidence": [{"citation": f"[{group.evidence_id}]", "sentences": group.sentences}
+                         for group in groups],
+        }
+        response = llm.invoke([
+            SystemMessage(content=EVIDENCE_FIRST_RULES),
+            HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
+        ])
+        return response.content if hasattr(response, "content") else str(response)
+
     def _generate_final_answer(self, query: str, retrieved_content: str, thinking_process: str) -> str:
         """
         基于检索的信息和思考过程生成最终答案
@@ -393,14 +420,14 @@ class DeepResearchTool(BaseSearchTool):
             str: 最终答案，包含思考过程
         """
         try:
-            # 调用LLM生成最终答案
-            response = self.llm.invoke(FINAL_ANSWER_PROMPT.format(
-                query=query,
-                retrieved_content=retrieved_content,
-                thinking_process=thinking_process
-            ))
-            
-            answer = response.content if hasattr(response, 'content') else str(response)
+            answer = self._write_source_answer(query, self.llm)
+            if answer is None:
+                response = self.llm.invoke(FINAL_ANSWER_PROMPT.format(
+                    query=query,
+                    retrieved_content=retrieved_content,
+                    thinking_process=thinking_process
+                ))
+                answer = response.content if hasattr(response, 'content') else str(response)
             
             # 将思考过程添加到答案中，使用Markdown引用格式
             formatted_answer = f"<think>{thinking_process}</think>\n\n{answer}"
