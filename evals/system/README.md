@@ -1,5 +1,7 @@
 # System evaluation
 
+在仓库根目录执行 `python scripts/check_quality.py` 可复现七组固定样本的检查，不需要历史数据库或模型密钥。指标阈值、失败排查和局限见[自动化检查说明](../../docs/repro/QUALITY_GATES.md)。下文介绍依赖历史数据的评测。
+
 评测模块直接读取持久化的 Run、Event、Contract、Evidence、Checkpoint、Task 和 ToolCall，历史运行无需重新执行即可统计。
 
 ## 指标

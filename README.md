@@ -1,4 +1,4 @@
-<h1 align="center">DeepReseach Agent Harness</h1>
+<h1 align="center">DeepResearch Agent Harness</h1>
 
 <p align="center">
   <strong>面向复杂研究任务的可恢复、多智能体、证据驱动 Agent Runtime</strong>
@@ -9,8 +9,7 @@
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white">
   <img alt="React" src="https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black">
   <img alt="Neo4j" src="https://img.shields.io/badge/Neo4j-5.22-4581C3?logo=neo4j&logoColor=white">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-134%20passed-22A06B">
-  <img alt="Evidence" src="https://img.shields.io/badge/evidence%20coverage-100%25-7C3AED">
+  <a href="https://github.com/TTBomB/deepresearch_agent_harness/actions?query=branch%3Afeature%2Fquality-gates"><img alt="Research checks" src="https://github.com/TTBomB/deepresearch_agent_harness/actions/workflows/research-checks.yml/badge.svg?branch=feature%2Fquality-gates"></a>
 </p>
 
 <p align="center">
@@ -26,6 +25,16 @@
 系统关注的不只是“生成一篇报告”，而是让长时间、多步骤、强证据约束的 Agent 任务能够可靠执行、失败恢复、过程审计、结果验证和持续演进。
 
 ---
+
+## 本分支的复现和二次开发
+
+在 [SichengLong26 的上游项目](https://github.com/SichengLong26/deepresearch_agent_harness) 上复现了中断恢复、引用核验和并发调度问题。原有研究工作流、前后端和图谱架构来自上游。本分支包含从 `study` 开始逐步积累的修复、测试与对照实验。
+
+- [项目导读](docs/repro/PROJECT_WALKTHROUGH.md)按一次请求串起 10 个功能分支，标明各阶段改动、结果和局限。
+- [实验索引](docs/repro/README.md)收录恢复对照、短报告质量、成本估算、真实 Neo4j 和技能学习验证。
+- [自动化检查](docs/repro/QUALITY_GATES.md)说明如何在没有模型密钥时运行回归和 7 组固定评测。
+
+7 组恢复对照已全部通过。短报告留出集的 10 道有答案题中，9 道完整答对。另有两道材料不足的题，系统都没能正确拒答。上述数据只对应各自的实验条件。
 
 ## 核心亮点
 
@@ -99,7 +108,7 @@ Planner 将研究问题拆解为 DAG 任务图，Worker 在隔离状态中串行
 | 真实链路 LLM Token | **↓ 19.23%** |
 | 全量证据覆盖率 | **100%** |
 
-> 固定条件：58 条证据、5 个章节，原始证据完整保留。详见 [上下文冗余优化评测报告](docs/CONTEXT_REDUNDANCY_EVALUATION_REPORT.md)。
+> 上表沿用上游 README 的实验数据，条件为 58 条证据和 5 个章节。本仓库的[独立复现实验](docs/repro/CONTEXT_REDUNDANCY_REPORT.md)使用 7 条证据和 5 个合成章节，两组结果应分开解读。
 
 ### 4. 持久化与全链路可观测
 
@@ -379,11 +388,13 @@ npm run dev
 
 ~~~powershell
 python -m pytest -q
+python scripts/check_quality.py
 cd frontend
+npm ci --ignore-scripts
 npm run build
 ~~~
 
-当前完整后端回归：**134 passed**；前端 TypeScript 类型检查与生产构建通过。
+当前分支的测试结果和跳过原因见[自动化检查](docs/repro/QUALITY_GATES.md)。可选的本地模型实验单独验证。
 
 ### 系统量化评测
 
