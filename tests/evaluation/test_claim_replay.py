@@ -1,10 +1,14 @@
 import json
 import sqlite3
 from contextlib import closing
+from types import SimpleNamespace
+
+import pytest
 
 from deepresearch_agent.agents.multi_agent.core.retrieval_result import RetrievalMetadata, RetrievalResult
 from deepresearch_agent.harness.evidence import EvidenceLedger
-from scripts.replay_claim_grounding import replay
+from deepresearch_agent.retrieval.web_utils import content_hash
+from scripts.replay_claim_grounding import replay, replay_web_excerpt
 
 
 def test_replay_reads_latest_completed_report_without_changing_it(tmp_path):
@@ -40,3 +44,31 @@ def test_replay_reads_latest_completed_report_without_changing_it(tmp_path):
     assert stats["invalid_snapshots"] == 0
     assert "private" not in str(stats) and "测试车间" not in str(stats)
     assert db_path.read_bytes() == before
+
+
+def test_artifact_replay_requires_unambiguous_run_url_and_page_hash(tmp_path):
+    root = tmp_path.resolve()
+    path = root / "run_1" / "tavily" / "call_1.json"
+    path.parent.mkdir(parents=True)
+    body = "  First sentence.\r\n  Second sentence.  "
+    row = SimpleNamespace(run_id="run_1", source_mode="web", provider="tavily", tool_call_id="call_1",
+                          source_id="https://example.com/article", content_hash=content_hash(body))
+    good = {"url": row.source_id + "?utm_source=test", "raw_content": body}
+
+    def write(*results):
+        path.write_text(json.dumps({"results": results}), encoding="utf-8")
+
+    write(good)
+    assert replay_web_excerpt(root, row) == "First sentence.\nSecond sentence."
+    write({**good, "url": "https://example.com/other"}, {**good, "raw_content": "Different."})
+    assert replay_web_excerpt(root, row) is None
+    write(good, {**good, "raw_content": "First sentence. Second sentence."})
+    assert replay_web_excerpt(root, row) is None
+    write(good)
+    row.tool_call_id = "../tavily/call_1"
+    assert replay_web_excerpt(root, row) is None
+    row.tool_call_id = "call_1"
+    path.write_bytes(b"not json")
+    assert replay_web_excerpt(root, row) is None
+    with pytest.raises(ValueError, match="excerpt"):
+        replay(root / "missing.db", "summary", artifact_root=root)

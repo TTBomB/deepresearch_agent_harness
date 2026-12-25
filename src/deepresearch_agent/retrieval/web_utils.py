@@ -40,6 +40,11 @@ def normalize_content(content: str) -> str:
     return re.sub(r"\s+", " ", (content or "").strip())
 
 
+def normalize_web_lines(content: str) -> str:
+    """Normalize each line independently for live retrieval and local replay."""
+    return "\n".join(normalize_content(line) for line in content.splitlines() if line.strip())
+
+
 def content_hash(content: str) -> str:
     return hashlib.sha256(normalize_content(content).encode("utf-8")).hexdigest()
 
@@ -48,4 +53,4 @@ def domain_from_url(url: str) -> str:
     return (urlsplit(url).hostname or "").lower()
 
 
-__all__ = ["content_hash", "domain_from_url", "normalize_content", "normalize_url"]
+__all__ = ["content_hash", "domain_from_url", "normalize_content", "normalize_url", "normalize_web_lines"]

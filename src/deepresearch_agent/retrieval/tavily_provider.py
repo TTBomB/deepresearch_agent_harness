@@ -21,7 +21,7 @@ from deepresearch_agent.harness.errors import AppError, ErrorCode
 from deepresearch_agent.harness.policies import SourcePolicy
 from deepresearch_agent.persistence.artifact_store import ArtifactStore
 from deepresearch_agent.retrieval.base import SearchDepth, SearchFilters, ToolCallContext
-from deepresearch_agent.retrieval.web_utils import content_hash, domain_from_url, normalize_content, normalize_url
+from deepresearch_agent.retrieval.web_utils import content_hash, domain_from_url, normalize_url, normalize_web_lines
 
 
 class TavilyProvider:
@@ -154,7 +154,7 @@ class TavilyProvider:
             body = str(item.get("raw_content") or item.get("content") or "")
             # Keep a hard boundary between source lines for adjacent-sentence
             # verification. content_hash still canonicalizes all whitespace.
-            normalized = "\n".join(normalize_content(line) for line in body.splitlines() if line.strip())
+            normalized = normalize_web_lines(body)
             digest = content_hash(normalized)
             published = self._parse_datetime(item.get("published_date") or item.get("published_at"))
             score = min(1.0, max(0.0, float(item.get("score") or 0.5)))
