@@ -1,5 +1,6 @@
 import pytest
 
+from scripts import check_quality as gates
 from scripts import evaluate_answerability as paired
 from scripts import evaluate_report_evidence as reports
 
@@ -32,3 +33,14 @@ def test_no_duplicate_or_ambiguous_pairs():
         paired.evaluate([ROW, ROW])
     with pytest.raises(ValueError):
         paired.evaluate([{**ROW, "sources": {"ev_a": "原文。", "ev_b": "原文。"}}])
+
+
+def test_paired_splits_have_no_shared_questions_or_source_sentences():
+    seen = set()
+    for name in ("answerability", "answerability_holdout", "answerability_challenge"):
+        rows = gates.load_cases(name, gates.ROOT / "evals/system")
+        assert len(rows) == 16
+        for row in rows:
+            texts = {row["id"], row["query"], *row["sources"].values()}
+            assert len(texts) == 5 and seen.isdisjoint(texts)
+            seen.update(texts)

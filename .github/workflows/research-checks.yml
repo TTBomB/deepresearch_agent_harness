@@ -39,7 +39,7 @@ jobs:
           python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
       - name: Test the runtime without API credentials
         run: python -m pytest -q -rs
-      - name: Check all seven frozen evaluation suites
+      - name: Check frozen evaluation suites and paired abstentions
         run: python scripts/check_quality.py
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:

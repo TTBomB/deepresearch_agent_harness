@@ -10,12 +10,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from scripts.evaluate_claim_grounding import evaluate as claims
+from scripts.evaluate_answerability import evaluate as pairs
 from scripts.evaluate_report_evidence import evaluate as reports
 from scripts.evaluate_semantic_recall import evaluate as recall
 
 
 # Hash parsed JSON so line endings and formatting do not depend on the checkout.
 FINGERPRINTS = {
+    "answerability": "540835fec8787a050d0778fa16e83740345ca70e64a2ac45936d36af34c83962",
+    "answerability_holdout": "d75ec44b08e7876e6deb9bd20d61e793d9fe93e47bcacd726ea7d1f4a70fc9d0",
+    "answerability_challenge": "7de92c5c458674ffab5a8b3bf5cc1ae7ea448601a8bfceb6a76967a069c5f97a",
     "claim_grounding": "0f1c0a4927c628afebd16d7dff1f1613a14f3cc0a5bb6966065a7d755d3ecc50",
     "semantic_recall": "1d9315d95b1e73447d39388e7f51fd4cf4fb5052a91e4086a9566277e48e76d0",
     "semantic_recall_holdout": "79df3c163d855301a96666098887068d9ada70f36f62424749f68d93f8bb20a1",
@@ -26,13 +30,21 @@ FINGERPRINTS = {
 }
 
 MINIMUM = {
+    "answerability": {"clean_answers": 16, "recovered": 16, "abstained": 16, "both_correct": 16},
+    "answerability_holdout": {"clean_answers": 15, "recovered": 15, "abstained": 16, "both_correct": 15},
+    "answerability_challenge": {"clean_answers": 15, "recovered": 15, "abstained": 15, "both_correct": 14},
     "claim_grounding": {"true_accepts": 8, "true_rejects": 20},
     "semantic_recall": {"retrieved_at_3": 16, "reverified_correct": 1},
     "semantic_recall_holdout": {"retrieved_at_3": 13},
     "contextual_evidence": {"retrieved_at_3": 20},
     "contextual_evidence_holdout": {"retrieved_at_3": 16},
     "report_evidence": {"clean_answers": 12, "recovered": 20, "abstained": 2},
-    "report_evidence_holdout": {"clean_answers": 9, "recovered": 13},
+    "report_evidence_holdout": {"clean_answers": 9, "recovered": 13, "abstained": 2},
+}
+
+MAX_DISTRACTORS = {
+    "report_evidence": 2, "report_evidence_holdout": 0,
+    "answerability": 0, "answerability_holdout": 0, "answerability_challenge": 2,
 }
 
 
@@ -52,15 +64,16 @@ def measure(name: str, rows: list[dict]) -> dict[str, int]:
         return {"positive": result["positive"], "negative": result["negative"],
                 "true_accepts": rules["true_accepts"], "true_rejects": rules["true_rejects"],
                 "false_accepts": len(rules["false_accepts"])}
-    if name.startswith("report_evidence"):
-        total = dict(reports(rows)["total"])
+    if name in MAX_DISTRACTORS:
+        evaluate = pairs if name.startswith("answerability") else reports
+        total = dict(evaluate(rows)["total"])
         return {**total, "unsupported": total["statements"] - total["supported"]}
     return dict(recall(rows)["total"])
 
 
 def regressions(name: str, totals: dict[str, int]) -> list[str]:
-    if name.startswith("report_evidence"):
-        maximum = {"distractors": 6 if name.endswith("_holdout") else 2, "unsupported": 0}
+    if name in MAX_DISTRACTORS:
+        maximum = {"distractors": MAX_DISTRACTORS[name], "unsupported": 0}
     else:
         maximum = {"false_accepts": 0}
         if name != "claim_grounding":

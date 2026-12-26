@@ -19,7 +19,13 @@ def test_changed_labels_do_not_silently_replace_the_baseline(tmp_path):
     ("report_evidence", "abstained", 1),
     ("report_evidence_holdout", "clean_answers", 8),
     ("report_evidence_holdout", "recovered", 12),
-    ("report_evidence_holdout", "distractors", 7),
+    ("report_evidence_holdout", "distractors", 1),
+    ("report_evidence_holdout", "abstained", 1),
+    ("answerability", "recovered", 15),
+    ("answerability_holdout", "abstained", 15),
+    ("answerability_challenge", "clean_answers", 14),
+    ("answerability_challenge", "both_correct", 13),
+    ("answerability_challenge", "distractors", 3),
 ])
 def test_each_regression_fails_the_command(monkeypatch, name, metric, bad):
     def measure(key, _):
