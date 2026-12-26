@@ -12,6 +12,7 @@ from deepresearch_agent.agents.multi_agent.core.retrieval_result import Retrieva
 from .claims import CITATION, chunks, clean
 from .evidence import EvidenceLedger
 from .report_safety import has_internal_material, rank_evidence
+from .report_scope import fact_scope
 
 
 _YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
@@ -92,6 +93,7 @@ def select_excerpts(query: str, results: list[RetrievalResult], *, max_sources: 
                     run_id: str | None = None, broad: bool = False) -> list[Excerpt]:
     """Rank across all sources first. Overlap steers selection, never verification."""
     wanted = _terms(_QUESTION.sub(" ", query))
+    scope = fact_scope(query)
     years = set(_YEAR.findall(query))
     candidates = []
     frequency = Counter()
@@ -102,6 +104,9 @@ def select_excerpts(query: str, results: list[RetrievalResult], *, max_sources: 
             continue
         seen_ids.add(key)
         for sentences in sentence_groups(EvidenceLedger.verification_text(item.evidence)):
+            # A qualification may narrow an answer but cannot supply a missing subject.
+            if scope and not scope.matches(sentences[0]):
+                continue
             text = " ".join(sentences)
             dates = set(_YEAR.findall(text))
             if years and dates and not dates & years:

@@ -390,12 +390,13 @@ class DeepResearchTool(BaseSearchTool):
             return None
         from deepresearch_agent.config.prompts.reasoning_prompts import EVIDENCE_FIRST_RULES
         from deepresearch_agent.harness.report_evidence import select_excerpts
+        from deepresearch_agent.harness.report_safety import NO_MATCH
 
         question = self.report_query or query
         groups = select_excerpts(question, self.provider_results, run_id=self.run_id,
                                  max_sources=8, max_sentences=20, max_chars=6000, broad=True)
         if not groups:
-            return "现有证据不足，未找到可直接回答该问题的完整原文。"
+            return NO_MATCH
         payload = {
             "question": question,
             "evidence": [{"citation": f"[{group.evidence_id}]", "sentences": group.sentences}

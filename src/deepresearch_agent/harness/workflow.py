@@ -30,9 +30,10 @@ from deepresearch_agent.config.settings import (
 from deepresearch_agent.evolution.skill_compiler import compile_runtime_policy, policy_prompt
 
 from .report_evidence import select_excerpts
+from .report_scope import fact_scope
 from .run_context import RunContext
 from .evidence import EvidenceLedger
-from .report_safety import add_inline_citations, has_internal_material, rank_evidence, sanitize_report
+from .report_safety import NO_MATCH, add_inline_citations, has_internal_material, rank_evidence, sanitize_report
 
 
 _GROUNDING_RETRY = (
@@ -309,6 +310,10 @@ class PlanExecuteReportDriver:
         for section, content in zip(outline.sections, section_contents):
             if content.content:
                 report_parts.extend([f"## {section.title}", content.content])
+        no_match = len(report_parts) == 1
+        if no_match:
+            report_parts.append(NO_MATCH)
+            outline.abstract = "本次运行接近预算上限，已检索的材料可在台账中查阅。"
         report_parts.extend(["## 局限", outline.abstract or ""])
         # Full coverage lives in structured metadata and the Evidence Ledger.
         _, annex_ids = pipeline.annex(cards)
@@ -330,6 +335,7 @@ class PlanExecuteReportDriver:
                 "evidence_card_count": len(cards),
                 "model_calls": 0,
                 "reserved_budget_fallback": True,
+                "no_matching_excerpt": no_match,
                 "remaining_tokens_at_entry": (
                     self.context.budget_limits.max_llm_tokens
                     - self.context.budget_usage.llm_tokens
@@ -342,6 +348,11 @@ class PlanExecuteReportDriver:
         if plan is None or len(plan.task_graph.nodes) != 1:
             return False
         query = (self.context.resolved_query or self.context.original_query).lower()
+        config = self.context.config_snapshot
+        if config.get("required_sections") or config.get("report_type") == "long_document":
+            return False
+        if config.get("report_type") == "brief" and fact_scope(query):
+            return True
         markers = ("概括", "总结", "要点", "列出", "是什么", "简述", "summarize", "list ", "what is")
         return len(query) <= 160 and any(marker in query for marker in markers)
 
@@ -351,10 +362,9 @@ class PlanExecuteReportDriver:
         groups = select_excerpts(query, results)
         selected_ids = list(dict.fromkeys(group.evidence_id for group in groups))
         lines = [line for group in groups for line in group.lines]
-        if not lines:
-            lines.append("当前材料中未找到可直接回答该问题的完整证据。")
-        body = "\n".join(lines)
-        limitation = "以上仅摘录本次检索到的部分材料，无法覆盖全部细节。"
+        body = "\n".join(lines) or NO_MATCH
+        limitation = ("以上仅摘录本次检索到的部分材料，无法覆盖全部细节。" if lines else
+                      "需要补充与提问范围一致的来源后再核实。")
         final_report = f"# 研究报告\n\n## 证据支持的要点\n\n{body}\n\n## 局限\n\n{limitation}"
         outline = ReportOutline(
             report_type="short_answer",
@@ -369,6 +379,7 @@ class PlanExecuteReportDriver:
         self.state.response = final_report
         return ReportResult(
             outline=outline, sections=[section], final_report=final_report,
+            report_metrics={"model_calls": 0, "no_matching_excerpt": not lines, "evidence_count": len(results)},
             consistency_check=ConsistencyCheckResult(is_consistent=True, raw_response="deterministic evidence-only report"),
         )
 

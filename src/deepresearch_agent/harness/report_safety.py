@@ -9,6 +9,8 @@ from typing import Any
 from .claims import CITATION, extract_claims
 from .grounding import EvidenceIndex, suggested_ids
 
+NO_MATCH = "现有证据不足，未找到可直接回答该问题的完整原文。"
+
 _THINK = re.compile(r"<think\b[^>]*>.*?</think\s*>", re.I | re.S)
 _UNCLOSED_THINK = re.compile(r"<think\b[^>]*>.*$", re.I | re.S)
 _FORBIDDEN = re.compile(
@@ -91,7 +93,8 @@ def add_inline_citations(text: str, evidence: Mapping[str, str], *, context_ids:
     lines = text.splitlines()
     # Work backwards so each offset stays valid as citations are inserted.
     for claim in reversed(extract_claims(text)):
-        if claim.citations:
+        # An identical sentence on a source page must not turn our abstention into a verified answer.
+        if claim.citations or claim.text == NO_MATCH.rstrip("。"):
             continue
         chosen = suggested_ids(index.match(claim, suggest=True))
         if chosen:
