@@ -22,6 +22,14 @@ _MEASURES = re.compile(
     r"(?=[^，,。；;!?]*\d)", re.I,
 )
 _DATE_PREFIX = re.compile(r"(?:截至|在|于)?\s*\d{4}\s*年?(?:\s*\d{1,2}\s*月)?(?:\s*\d{1,2}\s*日)?")
+# An introductory batch or stage label is part of the fact it scopes.
+# Only allow a bare label before the comma, never a second measurement.
+_ORDINAL_PREFIX = re.compile(
+    r"(?:在|于)?第\s*\d+\s*(?:阶段|轮|批|组|季度|期|周)(?:测试|比赛|试验|调查)?(?:中|时|期间)?|"
+    r"(?:in|during|for) (?:phase|stage|group|round|batch|week|quarter) \d+"
+    r"(?: of (?:the )?(?:[a-z'-]+ ){0,4}(?:trial|study|survey|experiment|test|competition|season))?",
+    re.I,
+)
 
 
 @dataclass(frozen=True)
@@ -45,6 +53,8 @@ def chunks(text: str):
     for end in [match.end() for match in _END.finditer(text)] + [len(text)]:
         for part in _MEASURES.finditer(masked, start, end):
             left = masked[start:part.start()].strip()
+            if part[0] in {",", "，"} and _ORDINAL_PREFIX.fullmatch(left):
+                continue
             if re.search(r"\d", left) and not _DATE_PREFIX.fullmatch(left):
                 yield start, part.start()
                 start = part.end()

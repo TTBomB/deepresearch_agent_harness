@@ -6,6 +6,27 @@ from deepresearch_agent.harness.contracts import ContractEvaluator
 from deepresearch_agent.harness.grounding import EvidenceIndex
 
 
+@pytest.mark.parametrize("text", [
+    "In phase 3 of the Delta study, 18 samples passed.",
+    "During round 4, 32 runners finished.",
+    "在第2批测试中，27件样品合格。",
+])
+def test_ordinal_context_is_kept_with_its_measurement(text):
+    [claim] = extract_claims(text + " [ev_ok]")
+    assert claim.citations == ("ev_ok",)
+    assert claim.text == text.rstrip(".。")
+    assert EvidenceIndex({"ev_ok": text}).verify([claim])["supported"] == 1
+
+
+@pytest.mark.parametrize("text", [
+    "In phase 3 of the Delta study, 18 samples passed [ev_ok], 5 samples failed [ev_bad].",
+    "第2批有12件合格 [ev_ok]，第3批有17件合格 [ev_bad]。",
+])
+def test_an_ordinal_does_not_merge_two_real_measurements(text):
+    claims = extract_claims(text)
+    assert [c.citations for c in claims] == [("ev_ok",), ("ev_bad",)]
+
+
 def source(key, text):
     return {
         "run_id": "run_test", "evidence_id": f"ev_{key}", "source_mode": "web",

@@ -42,6 +42,7 @@ _PLACE = re.compile(
     r"\b(?:at|in|on|by|near|beside|opposite|outside|inside|behind|next to)\b"
 )
 _DESTINATION = re.compile(r"(?:开往|驶往|前往|发往|通往|飞往|抵达|至|到)[一-鿿]{1,2}")
+_LABEL = re.compile(r"(?:第|周|\b(?:phase|stage|group|round|batch|week|quarter)\s+)$")
 _NUMBER = re.compile(
     r"\d+(?:[.,]\d+)*|[零〇一二三四五六七八九十百千万亿两]+(?=[个条名辆件种次天小时分钟人座本台吨米千克元万亿岁公厘毫摄]|$)|"
     r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
@@ -113,7 +114,7 @@ class FactScope:
                         return True
                     continue
                 # Calendar references, room numbers and clock times are not counts.
-                if re.match(r"(?:年|月|日|号|点|时(?!间)|:\d)", suffix):
+                if _LABEL.search(text[:value.start()]) or re.match(r"(?:年|月|日|号|点|时(?!间)|:\d)", suffix):
                     continue
                 if value[0] not in self.given:
                     return True
