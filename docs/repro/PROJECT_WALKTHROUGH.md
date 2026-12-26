@@ -1,6 +1,6 @@
 # 从一次中断读懂 DeepResearch Agent
 
-[上游项目](https://github.com/SichengLong26/deepresearch_agent_harness)已经提供研究工作流、工具执行、报告、验证、记忆和技能管理。本仓库在这个基础上复现实验并修复问题。`main` 保留展示基线，`study` 保存早期复现记录。沿下面的表格向下读，每个功能分支都包含上一行成果。想一次看完整实现，可直接看 [feature/quality-gates](https://github.com/TTBomB/deepresearch_agent_harness/tree/feature/quality-gates)。
+[上游项目](https://github.com/SichengLong26/deepresearch_agent_harness)已经提供研究工作流、工具执行、报告、验证、记忆和技能管理。本仓库在这个基础上复现实验并修复问题。`main` 保留展示基线，`study` 保存早期复现记录。沿下面的表格向下读，每个功能分支都包含上一行成果。想一次看完整实现，可直接看 [feature/answerability](https://github.com/TTBomB/deepresearch_agent_harness/tree/feature/answerability)。
 
 ## 先沿一次请求追踪状态
 
@@ -21,12 +21,13 @@
 | `feature/evidence-verifier` | 引用有效时，数值或否定词仍可能写反 | [逐条验证](CLAIM_VERIFICATION.md)，32 个开发样例中，规则加本地推断接受 9/12 条正例，拒绝 20/20 条反例 |
 | `feature/semantic-recall` | 跨语言转述很难靠共同词匹配 | [本地 E5 补查](SEMANTIC_RECALL.md)，留出集前三命中从 13/20 升到 20/20，正确引用并复核通过从 10/20 到 12/20 |
 | `feature/contextual-evidence` | 单句可能缺少主语或例外条件 | [尝试相邻句核验](CONTEXTUAL_EVIDENCE.md)，开发集 14/24 通过，独立留出集 0/16，保持默认关闭 |
-| `feature/evidence-first-reports` | 开头几句通常有出处，可能完全答非所问 | [先选原文再写简报](EVIDENCE_FIRST_REPORTS.md)，留出集有答案题完整答对从 0/10 到 9/10。两道无答案题都没能正确拒答 |
+| `feature/evidence-first-reports` | 开头几句通常有出处，可能完全答非所问 | [先选原文再写简报](EVIDENCE_FIRST_REPORTS.md)，留出集有答案题完整答对从 0/10 到 9/10。该阶段两道无答案题均误答，后续修复见下方 |
 | `feature/cost-monitoring` | 只记总量，重启后各模型用量难以还原 | [保存按模型拆分的用量](COST_MONITORING.md)，重复加载同一快照不重复累计已记录用量，单价不全时只显示可计价小计 |
 | `feature/parallel-execution` | 线程池容量超过运行上限，结果可能互相覆盖 | [限制派发并合并增量](PARALLEL_EXECUTION.md)，上限为 2 时实际峰值从 4 降到 2，4 个回归用例均通过 |
 | `feature/graphrag` | 用模拟对象无法判断关系方向是否写对 | [可选的实体关系检索](NEO4J_GRAPH.md)，真实库删除测试关系后命中从 1 变成 0，错误日期被拒绝 |
 | `feature/memory-learning` | 来源前缀误匹配，技能同版本写入可能覆盖旧内容 | [按完整来源 ID 匹配、预留版本并复查](MEMORY_LEARNING.md)，9 项复现均修复，4 次并发重试共用一个候选 |
-| `feature/quality-gates` | 评测脚本只打印数字，回归容易漏看 | [自动化检查](QUALITY_GATES.md)对 7 组数据设置下限和上限，结合后端、真实图谱、前端构建判定结果 |
+| `feature/quality-gates` | 评测脚本只打印数字，回归容易漏看 | [自动化检查](QUALITY_GATES.md)最初对 7 组数据设置下限和上限，结合后端、真实图谱、前端构建判定结果 |
+| `feature/answerability` | 原文真实但对象、时期或指标不符也可能被引用 | [提问范围检查](ANSWERABILITY.md)修复原有两道无答案题。新增 3 组评测，最后 16 组成对问题有 14 组两次都做对 |
 
 ## 面试时怎样回答追问
 
@@ -47,8 +48,8 @@
 **“怎样复核个人贡献？”** 在仓库执行下列命令。第一条查看完整改动历史，第二条只看图谱这一步。按相邻分支做差异比较，可以分清上游、早期复现与本轮修改。
 
 ~~~sh
-git log --reverse --oneline study..feature/quality-gates
+git log --reverse --oneline study..feature/answerability
 git diff --stat feature/parallel-execution..feature/graphrag
 ~~~
 
-如果是新克隆的仓库，分支名使用本地远端前缀，例如 `origin/study..origin/feature/quality-gates`。
+如果是新克隆的仓库，分支名使用本地远端前缀，例如 `origin/study..origin/feature/answerability`。

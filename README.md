@@ -9,7 +9,7 @@
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white">
   <img alt="React" src="https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black">
   <img alt="Neo4j" src="https://img.shields.io/badge/Neo4j-5.22-4581C3?logo=neo4j&logoColor=white">
-  <a href="https://github.com/TTBomB/deepresearch_agent_harness/actions?query=branch%3Afeature%2Fquality-gates"><img alt="Research checks" src="https://github.com/TTBomB/deepresearch_agent_harness/actions/workflows/research-checks.yml/badge.svg?branch=feature%2Fquality-gates"></a>
+  <a href="https://github.com/TTBomB/deepresearch_agent_harness/actions?query=branch%3Afeature%2Fanswerability"><img alt="Research checks" src="https://github.com/TTBomB/deepresearch_agent_harness/actions/workflows/research-checks.yml/badge.svg?branch=feature%2Fanswerability"></a>
 </p>
 
 <p align="center">
@@ -30,11 +30,11 @@
 
 在 [SichengLong26 的上游项目](https://github.com/SichengLong26/deepresearch_agent_harness) 上复现了中断恢复、引用核验和并发调度问题。原有研究工作流、前后端和图谱架构来自上游。本分支包含从 `study` 开始逐步积累的修复、测试与对照实验。
 
-- [项目导读](docs/repro/PROJECT_WALKTHROUGH.md)按一次请求串起 10 个功能分支，标明各阶段改动、结果和局限。
+- [项目导读](docs/repro/PROJECT_WALKTHROUGH.md)按一次请求串起 11 个功能分支，标明各阶段改动、结果和局限。
 - [实验索引](docs/repro/README.md)收录恢复对照、短报告质量、成本估算、真实 Neo4j 和技能学习验证。
-- [自动化检查](docs/repro/QUALITY_GATES.md)说明如何在没有模型密钥时运行回归和 7 组固定评测。
+- [自动化检查](docs/repro/QUALITY_GATES.md)说明如何在没有模型密钥时运行回归和 10 组固定评测。
 
-7 组恢复对照已全部通过。短报告留出集的 10 道有答案题中，9 道完整答对。另有两道材料不足的题，系统都没能正确拒答。上述数据只对应各自的实验条件。
+7 组恢复对照已全部通过。新加入的[问答对照实验](docs/repro/ANSWERABILITY.md)给同一个问题分别提供完整材料和缺少答案的材料。代码固定后新增的 16 组题中，14 组既答对了有依据的问题，也在依据缺失时正确拒答。另有一次漏答和一次误答。
 
 ## 核心亮点
 

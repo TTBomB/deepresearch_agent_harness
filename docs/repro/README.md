@@ -8,8 +8,9 @@
 
 | 文档 | 答的问题 | 关键数据 |
 |---|---|---|
+| [ANSWERABILITY.md](ANSWERABILITY.md) | 删掉唯一正确来源后还会答错吗？ | 48 组对照，最后新增的 16 组有 14 组同时做到有据能答、无据拒答 |
 | [NEO4J_GRAPH.md](NEO4J_GRAPH.md) | 图关系决定召回吗？ | 真实 Neo4j 返回 1 条，断开关系后 0 条，改错日期未通过验证 |
-| [EVIDENCE_FIRST_REPORTS.md](EVIDENCE_FIRST_REPORTS.md) | 有出处的句子是否真正回答问题？ | 留出集完整回答从 0/10 增至 9/10，缺少答案时仍有误答 |
+| [EVIDENCE_FIRST_REPORTS.md](EVIDENCE_FIRST_REPORTS.md) | 有出处的句子是否真正回答问题？ | 留出集完整回答从 0/10 增至 9/10，当时缺少答案仍有误答，后续改进见 ANSWERABILITY |
 | [CONTEXTUAL_EVIDENCE.md](CONTEXTUAL_EVIDENCE.md) | 上下句共同核验能找回多少引用？ | 跨句开发集通过数从 0/24 增至 14/24，独立留出集仍为 0/16，默认关闭 |
 | [SEMANTIC_RECALL.md](SEMANTIC_RECALL.md) | 换一种语言或说法后还能找到原文吗？ | 留出集前三命中从 13/20 增至 20/20，正确引用且复核通过从 10/20 增至 12/20 |
 | [BUDGET_EXPERIMENT.md](BUDGET_EXPERIMENT.md) | 预算耗尽时系统会怎样？ | 修复前 `evidence=0`；修复后 `evidence=10` |
@@ -59,6 +60,7 @@
 | `5b141a1` → `aba9fa0` | 增加原生实体关系读取，用临时 Neo4j 验证引用 |
 | `64910f0` → `5e969a7` | 精确处理记忆来源，防止技能被覆盖，复查晋级条件 |
 | `d812044` → `cfe525f` | 加入自动化评测，按需加载向量客户端，复现并修复未设置密钥时的测试失败 |
+| `327b9fe` → `9f3c8ec` | 成对删除答案，改进单事实简报、数字前缀与拒答处理，扩展至 10 组评测 |
 
 ## 已知边界（不要过度宣称）
 
