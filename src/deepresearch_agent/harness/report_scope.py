@@ -1,6 +1,7 @@
 """Conservative scope check for short, single-fact extractive questions."""
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 import re
 import unicodedata
@@ -36,6 +37,11 @@ _DATE = re.compile(
     r"\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\b"
 )
 _TEMPORAL = {"clock": (_CLOCK,), "weekday": (_WEEKDAY,), "time": (_CLOCK, _WEEKDAY, _DATE)}
+_PLACE = re.compile(
+    r"位于|坐落|设在|设于|地点|地址|(?<!正)在|[一二三四五六七八九十\d](?:楼|层|号)|"
+    r"\b(?:at|in|on|by|near|beside|opposite|outside|inside|behind|next to)\b"
+)
+_DESTINATION = re.compile(r"(?:开往|驶往|前往|发往|通往|飞往|抵达|至|到)[一-鿿]{1,2}")
 _NUMBER = re.compile(
     r"\d+(?:[.,]\d+)*|[零〇一二三四五六七八九十百千万亿两]+(?=[个条名辆件种次天小时分钟人座本台吨米千克元万亿岁公厘毫摄]|$)|"
     r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
@@ -58,8 +64,8 @@ def _normalize(text: str) -> str:
     return re.sub(r"(同比|环比)(?:变化|变动)", r"\1", text)
 
 
-def _terms(text: str) -> frozenset[str]:
-    terms = set()
+def _fragments(text: str) -> Iterator[tuple[str, ...]]:
+    """One fragment per English word, identifier or uninterrupted Chinese span."""
     for match in _TOKEN.finditer(_FUNCTION.sub(" ", text)):
         token = match[0]
         if token.isascii():
@@ -68,23 +74,36 @@ def _terms(text: str) -> frozenset[str]:
                     token = token.removesuffix("s").removesuffix("ed")
                 if token.isalpha() and len(token) > 3:
                     token = token.removesuffix("e")
-                terms.add(token)
-        else:
-            terms.update(token[i:i + 2] for i in range(len(token) - 1))
-    return frozenset(terms)
+                yield (token,)
+        elif len(token) > 1:
+            yield tuple(token[i:i + 2] for i in range(len(token) - 1))
+
+
+def _requirements(subject: str) -> Iterator[tuple[str, ...]]:
+    # A changed word boundary may remove one bigram. Require each character
+    # to remain in a matched bigram, including both ends of each span.
+    for parts in _fragments(subject):
+        yield (parts[0],)
+        if len(parts) > 1:
+            yield from zip(parts, parts[1:])
+            yield (parts[-1],)
 
 
 @dataclass(frozen=True)
 class FactScope:
     kind: str
-    terms: frozenset[str]
+    requirements: tuple[tuple[str, ...], ...]
     unit: str
     given: frozenset[str]
+    destinations: tuple[str, ...]
 
     def matches(self, sentence: str) -> bool:
         """Require scope and an answer in one statement, before weighing relevance."""
         text = _normalize(sentence)
-        if _UNRESOLVED.search(text) or not self.terms.issubset(_terms(text)):
+        if _UNRESOLVED.search(text) or any(part not in text for part in self.destinations):
+            return False
+        terms = {term for fragment in _fragments(text) for term in fragment}
+        if any(terms.isdisjoint(options) for options in self.requirements):
             return False
         if self.kind == "amount":
             for value in _NUMBER.finditer(text):
@@ -102,7 +121,7 @@ class FactScope:
         if self.kind in _TEMPORAL:
             return any(match[0] not in self.given for pattern in _TEMPORAL[self.kind]
                        for match in pattern.finditer(text))
-        return True
+        return self.kind == "place" and bool(_PLACE.search(text))
 
 
 def fact_scope(query: str) -> FactScope | None:
@@ -125,10 +144,16 @@ def fact_scope(query: str) -> FactScope | None:
         kind, subject = "amount", text
     else:
         return None
-    terms = _terms(subject)
-    if not terms:
+    if kind in _TEMPORAL:
+        subject = re.sub(r"日期|时间", " ", subject)
+    requirements = tuple(_requirements(subject))
+    if not requirements:
         return None
+    # The same two station names in reverse order do not describe the same trip.
+    destinations = _DESTINATION.findall(subject)
+    if re.search(r"\bfrom\b.+\bto\b", subject):
+        destinations.extend(re.findall(r"\bto\s+[a-z][\w-]*\b", subject))
     given = _NUMBER.findall(text)
     for pattern in _TEMPORAL.get(kind, ()):
         given.extend(pattern.findall(text))
-    return FactScope(kind, terms, unit, frozenset(given))
+    return FactScope(kind, requirements, unit, frozenset(given), tuple(destinations))
